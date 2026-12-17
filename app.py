@@ -1,6 +1,8 @@
 """
-Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.0
+Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.2
 Desktop-grade Single-Screen Four-Quadrant Workstation (Scheme B, tuned for 1920x1200 @ 125%).
+- Pure callback-driven state transitions (ZERO st.rerun() in the workstation -> mathematically impossible to enter rerun loops)
+- Pixel-locked 34px/36px unified button, popover, link_button, selectbox, and segmented_control alignment
 Deployable on GitHub + Streamlit Community Cloud.
 """
 
@@ -11,7 +13,7 @@ import io
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -64,7 +66,7 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.0",
+    page_title="岛津高分辨 MS/MS 建库工作台 v2.2",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -75,19 +77,15 @@ DEFAULT_MOL_FOLDER = r"D:\OneDrive - SHIMADZU\MOL"
 
 
 # ==============================================================================
-# Workstation CSS (Desktop-style zero-scroll density for 1536x804 CSS viewport)
+# Workstation CSS (Pixel-locked control heights & crisp alignment)
 # ==============================================================================
 def inject_workstation_css(workstation_mode: bool = False) -> None:
-    """
-    Inject clean desktop-workstation CSS:
-    - Always clears Streamlit Cloud's top header bar (Fork / GitHub / menu) cleanly with padding-top: 3.1rem.
-    - Forces cohesive scientific navy primary button color even if .streamlit/config.toml is absent.
-    - Only applies tight single-screen spacing in 4-quadrant workstation mode; keeps Welcome/Import spacious & centered.
-    """
-    gap_css = "gap: 0.42rem !important;" if workstation_mode else "gap: 0.72rem !important;"
+    gap_css = "gap: 0.40rem !important;" if workstation_mode else "gap: 0.72rem !important;"
     pad_lr = "0.85rem" if workstation_mode else "2.0rem"
     max_w = "100%" if workstation_mode else "1180px"
-    pad_top = "3.05rem" if workstation_mode else "3.4rem"
+    pad_top = "3.05rem" if workstation_mode else "3.35rem"
+    ctrl_h = "34px" if workstation_mode else "38px"
+    ctrl_fs = "13px" if workstation_mode else "14px"
 
     st.markdown(
         f"""
@@ -100,7 +98,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             display: none !important;
         }}
         header[data-testid="stHeader"] {{
-            background: rgba(248, 250, 252, 0.92) !important;
+            background: rgba(248, 250, 252, 0.94) !important;
             border-bottom: 1px solid #E2E8F0 !important;
         }}
 
@@ -110,7 +108,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
         }}
         .block-container {{
             padding-top: {pad_top} !important;
-            padding-bottom: 0.55rem !important;
+            padding-bottom: 0.50rem !important;
             padding-left: {pad_lr} !important;
             padding-right: {pad_lr} !important;
             max-width: {max_w} !important;
@@ -122,12 +120,12 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             {gap_css}
         }}
         div[data-testid="stHorizontalBlock"] {{
-            gap: 0.55rem !important;
+            gap: 0.50rem !important;
         }}
 
         /* Scientific card containers */
         div[data-testid="stVerticalBlockBorderWrapper"] {{
-            padding: {"0.48rem 0.58rem" if workstation_mode else "1.05rem 1.25rem"} !important;
+            padding: {"0.46rem 0.56rem" if workstation_mode else "1.05rem 1.25rem"} !important;
             border-radius: 8px !important;
             background-color: #FFFFFF !important;
             border: 1px solid #D8E1EC !important;
@@ -145,54 +143,118 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             border-color: #163A59 !important;
         }}
 
-        /* Crisp unified button & popover alignment */
-        .stButton > button, .stDownloadButton > button, .stLinkButton > a,
+        /* PIXEL-LOCKED unified height & alignment across button, download_button, link_button, and popover */
+        div[data-testid="stButton"],
+        div[data-testid="stDownloadButton"],
+        div[data-testid="stLinkButton"],
+        div[data-testid="stPopover"] {{
+            margin: 0 !important;
+            padding: 0 !important;
+            display: flex !important;
+            align-items: center !important;
+            width: 100% !important;
+        }}
+        div[data-testid="stButton"] > button,
+        div[data-testid="stDownloadButton"] > button,
+        div[data-testid="stLinkButton"] > a,
+        div[data-testid="stPopover"] > div > button,
         div[data-testid="stPopover"] > button {{
-            min-height: {"2.05rem" if workstation_mode else "2.35rem"} !important;
-            padding: {"0.18rem 0.60rem" if workstation_mode else "0.35rem 0.90rem"} !important;
-            font-size: {"0.81rem" if workstation_mode else "0.88rem"} !important;
-            line-height: 1.2 !important;
+            height: {ctrl_h} !important;
+            min-height: {ctrl_h} !important;
+            max-height: {ctrl_h} !important;
+            width: 100% !important;
+            box-sizing: border-box !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 0 10px !important;
+            margin: 0 !important;
+            font-size: {ctrl_fs} !important;
+            font-weight: 500 !important;
+            line-height: 1 !important;
             border-radius: 6px !important;
             white-space: nowrap !important;
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+            text-decoration: none !important;
+        }}
+        div[data-testid="stButton"] p,
+        div[data-testid="stDownloadButton"] p,
+        div[data-testid="stLinkButton"] p,
+        div[data-testid="stPopover"] button p {{
+            font-size: {ctrl_fs} !important;
+            line-height: 1 !important;
+            margin: 0 !important;
         }}
 
-        /* Fix st.popover container vertical margin drift */
-        div[data-testid="stPopover"] {{
-            margin-top: 0 !important;
-            margin-bottom: 0 !important;
+        /* Match Segmented Control & Selectbox height to exact same ctrl_h */
+        div[data-testid="stButtonGroup"] {{
+            margin: 0 !important;
+            display: flex !important;
+            align-items: center !important;
         }}
-
-        /* Compact selectboxes & checkboxes in workstation mode */
+        div[data-testid="stButtonGroup"] button {{
+            height: {ctrl_h} !important;
+            min-height: {ctrl_h} !important;
+            max-height: {ctrl_h} !important;
+            padding: 0 9px !important;
+            font-size: 12.5px !important;
+            line-height: 1 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            white-space: nowrap !important;
+        }}
+        div[data-testid="stButtonGroup"] button p {{
+            font-size: 12.5px !important;
+            line-height: 1 !important;
+            margin: 0 !important;
+        }}
         div[data-baseweb="select"] > div {{
-            min-height: {"2.00rem" if workstation_mode else "2.30rem"} !important;
-            font-size: 0.81rem !important;
+            min-height: {ctrl_h} !important;
+            height: {ctrl_h} !important;
+            box-sizing: border-box !important;
+            font-size: 12.5px !important;
+            border-radius: 6px !important;
         }}
         div[data-testid="stCheckbox"] {{
-            padding-top: 0.1rem !important;
-            margin-bottom: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            min-height: {ctrl_h} !important;
+            display: flex !important;
+            align-items: center !important;
+        }}
+        div[data-testid="stCheckbox"] label {{
+            margin: 0 !important;
+            display: inline-flex !important;
+            align-items: center !important;
         }}
         div[data-testid="stCheckbox"] label p {{
-            font-size: 0.80rem !important;
+            font-size: 12.5px !important;
+            line-height: 1.1 !important;
+            margin: 0 !important;
         }}
 
         /* Brand, Pills, Meta Bar, Welcome Hero */
         .ws-brand {{
             display: inline-flex;
             align-items: center;
-            gap: 8px;
+            height: {ctrl_h};
+            gap: 7px;
             font-weight: 700;
-            font-size: 0.96rem;
+            font-size: 0.94rem;
             color: #1F4E78;
             letter-spacing: -0.01em;
             white-space: nowrap;
         }}
         .ws-pill {{
-            display: inline-block;
+            display: inline-flex;
+            align-items: center;
             padding: 2px 8px;
             border-radius: 10px;
-            font-size: 0.73rem;
+            font-size: 0.72rem;
             font-weight: 600;
-            vertical-align: middle;
+            line-height: 1.2;
         }}
         .ws-pill-blue {{ background: #E0F2FE; color: #0369A1; }}
         .ws-pill-green {{ background: #DCFCE7; color: #15803D; }}
@@ -209,25 +271,33 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             padding: 4px 8px;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
-            border-radius: 5px;
+            border-radius: 6px;
             font-size: 0.76rem;
             color: #334155;
             line-height: 1.35;
         }}
         .ws-panel-title {{
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            height: {ctrl_h};
             font-weight: 700;
             font-size: 0.83rem;
             color: #1F4E78;
             white-space: nowrap;
         }}
         .ws-scan-readout {{
-            text-align: center;
-            font-size: 0.77rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: {ctrl_h};
+            box-sizing: border-box;
+            font-size: 12.5px;
             color: #334155;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
-            border-radius: 5px;
-            padding: 5px 8px;
+            border-radius: 6px;
+            padding: 0 8px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -249,7 +319,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             color: #FFFFFF;
             border-radius: 10px;
             padding: 18px 24px;
-            margin-bottom: 4px;
+            margin-bottom: 2px;
             box-shadow: 0 2px 6px rgba(31, 78, 120, 0.14);
         }}
         .ws-hero-title {{
@@ -266,7 +336,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             display: grid;
             grid-template-columns: repeat(4, 1fr);
             gap: 10px;
-            margin-top: 6px;
+            margin-top: 4px;
         }}
         .ws-step-card {{
             background: #FFFFFF;
@@ -302,40 +372,50 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
 
 
 # ==============================================================================
-# Helper UI widget (graceful fallback if local Streamlit < 1.40)
+# Safe Callback-Driven Segmented Control (zero st.rerun(), zero default/key clash)
 # ==============================================================================
-def _segmented(
+def _segmented_cb(
     label: str,
     options: List[Any],
-    default: Any,
-    format_func,
+    current_val: Any,
+    format_func: Callable[[Any], str],
     key: str,
-) -> Any:
+    on_change: Callable,
+    args: tuple = (),
+) -> None:
+    """
+    Render segmented_control (or radio fallback) backed strictly by session_state[key]
+    and an on_change callback so it NEVER triggers a secondary st.rerun().
+    """
+    if key not in st.session_state or st.session_state[key] not in options:
+        st.session_state[key] = current_val if current_val in options else options[0]
+
     if hasattr(st, "segmented_control"):
-        val = st.segmented_control(
+        st.segmented_control(
             label,
             options=options,
-            default=default,
             format_func=format_func,
             selection_mode="single",
             label_visibility="collapsed",
             key=key,
+            on_change=on_change,
+            args=args,
         )
-        return default if val is None else val
-    idx = options.index(default) if default in options else 0
-    return st.radio(
-        label,
-        options=options,
-        index=idx,
-        format_func=format_func,
-        horizontal=True,
-        label_visibility="collapsed",
-        key=key,
-    )
+    else:
+        st.radio(
+            label,
+            options=options,
+            format_func=format_func,
+            horizontal=True,
+            label_visibility="collapsed",
+            key=key,
+            on_change=on_change,
+            args=args,
+        )
 
 
 # ==============================================================================
-# Cached loaders & API helpers (failure-safe caching from v1.4)
+# Cached loaders & API helpers (failure-safe caching)
 # ==============================================================================
 @st.cache_data(show_spinner=False)
 def cached_parse_mzml(file_bytes: bytes, filename: str) -> MzMLFileData:
@@ -353,7 +433,6 @@ def cached_bundled_msp(data_dir: str) -> Tuple[List[ReferenceSpectrum], List[str
 
 
 def cached_pubchem(en_name: str, expected_mass: Optional[float], force_refresh: bool = False):
-    """Fetch PubChem metadata; only cache successful non-transient hits."""
     cache = st.session_state.setdefault("pubchem_ok_cache", {})
     key = (str(en_name or "").strip().lower(), round(expected_mass, 3) if expected_mass is not None else None)
     if not force_refresh and key in cache:
@@ -373,7 +452,6 @@ def cached_public_ms2(
     skip_mona_if_massbank_hit: bool = True,
     force_refresh: bool = False,
 ) -> Tuple[List[ReferenceSpectrum], List[str]]:
-    """Fetch online MS2 spectra; only cache non-empty results so 503/timeouts never poison cache."""
     cache = st.session_state.setdefault("ms2_ok_cache", {})
     key = (
         str(inchikey or "").strip().upper(),
@@ -406,7 +484,6 @@ def cached_public_ms2(
 # ==============================================================================
 def init_state() -> None:
     defaults: Dict[str, Any] = {
-        # Data state
         "master_df": None,
         "mzml_files": {},
         "method_df": None,
@@ -422,6 +499,7 @@ def init_state() -> None:
         "data_ready": False,
         "queue_filter": "all",
         "queue_table_ver": 0,
+        "editor_ver": 0,
         "last_status_toast": "",
         "db_batch_summary": "",
         "db_batch_warn": "",
@@ -435,6 +513,7 @@ def init_state() -> None:
         "inc_mol_msg": "",
         "pubchem_ok_cache": {},
         "ms2_ok_cache": {},
+        "cleaned_rows_cache": {},
         # Cleaning & Search Config
         "cfg_main_rel_pct": 5.0,
         "cfg_rescue_rel_pct": 0.5,
@@ -501,7 +580,7 @@ def get_cleaning_config() -> CleaningConfig:
 
 
 # ==============================================================================
-# Core Pipeline Functions (Alignment, Enrichment, Scan/Peak Access)
+# Core Pipeline Functions
 # ==============================================================================
 def get_active_scan_for_target_ce(
     t_idx: int,
@@ -545,17 +624,43 @@ def get_cleaned_rows_for_target_ce(
     if override_replace_theo is not None:
         use_cfg.replace_with_theoretical_mz = override_replace_theo
 
-    rows, qc_msg = clean_spectrum_four_layer(
-        scan=scan,
-        parent_formula=target.formula,
-        adduct=target.adduct,
-        polarity=target.polarity,
-        theoretical_precursor_mz=target.theoretical_precursor_mz,
-        ref_spectra=refs,
-        mrm_q3_quant=target.mrm_q3_quant,
-        mrm_q3_qual=target.mrm_q3_qual,
-        cfg=use_cfg,
+    # Fast in-session cache for the heavy subformula enumeration step
+    cache = st.session_state.setdefault("cleaned_rows_cache", {})
+    base_key = (
+        t_idx,
+        ce,
+        scan.scan_num,
+        target.formula,
+        target.adduct,
+        len(refs),
+        use_cfg.ppm_tol,
+        use_cfg.min_da_tol,
+        use_cfg.min_abs_intensity,
+        use_cfg.main_rel_threshold_pct,
+        use_cfg.rescue_min_rel_pct,
+        use_cfg.min_peaks_floor,
+        use_cfg.protect_precursor,
+        use_cfg.auto_drop_unassigned_high,
+        use_cfg.replace_with_theoretical_mz,
     )
+    if base_key in cache:
+        base_rows, qc_msg = cache[base_key]
+        rows = [CleanedPeakRow(**r.__dict__) for r in base_rows]
+    else:
+        rows, qc_msg = clean_spectrum_four_layer(
+            scan=scan,
+            parent_formula=target.formula,
+            adduct=target.adduct,
+            polarity=target.polarity,
+            theoretical_precursor_mz=target.theoretical_precursor_mz,
+            ref_spectra=refs,
+            mrm_q3_quant=target.mrm_q3_quant,
+            mrm_q3_qual=target.mrm_q3_qual,
+            cfg=use_cfg,
+        )
+        if len(cache) > 400:
+            cache.clear()
+        cache[base_key] = ([CleanedPeakRow(**r.__dict__) for r in rows], qc_msg)
 
     cur = st.session_state["curations"].get(t_idx, {})
     manual_map: Dict[float, bool] = cur.get("manual_keep_map", {}).get((ce, scan.scan_num), {})
@@ -645,7 +750,6 @@ def run_alignment_and_peak_detection(
             "status": "pending",
         }
 
-    # Distinct initial peak assignment for isomer groups
     isomer_groups: Dict[str, List[int]] = {}
     for idx, t in enumerate(targets):
         if t.is_isomer_group and t.isomer_group_id:
@@ -667,12 +771,15 @@ def run_alignment_and_peak_detection(
     st.session_state["ref_spectra_by_target"] = ref_spectra_by_target
     st.session_state["curations"] = curations
     st.session_state["active_target_idx"] = 0
+    st.session_state["queue_filter"] = "all"
+    st.session_state["q1_filter_seg"] = "all"
     st.session_state["queue_table_ver"] += 1
+    st.session_state["editor_ver"] += 1
+    st.session_state["cleaned_rows_cache"] = {}
     st.session_state["data_ready"] = True
 
 
 def execute_batch_online_enrichment() -> Tuple[str, str, str]:
-    """Run Stage 1 (PubChem with retry) + Stage 2 (4-thread concurrent MassBank/MoNA) and re-score peaks."""
     targets: List[TargetEvent] = st.session_state["targets"]
     local_msp = st.session_state.get("local_msp", [])
     master_df = st.session_state.get("master_df")
@@ -811,7 +918,6 @@ def execute_batch_online_enrichment() -> Tuple[str, str, str]:
         if scored and st.session_state["curations"][idx]["status"] == "pending":
             st.session_state["curations"][idx]["selected_peak_id"] = scored[0]["peak_id"]
 
-    # Re-apply distinct isomer assignment prioritizing higher DB cosine score
     isomer_groups: Dict[str, List[int]] = {}
     for idx, t in enumerate(targets):
         if t.is_isomer_group and t.isomer_group_id:
@@ -833,6 +939,8 @@ def execute_batch_online_enrichment() -> Tuple[str, str, str]:
                     break
 
     prog.empty()
+    st.session_state["cleaned_rows_cache"] = {}
+    st.session_state["editor_ver"] += 1
     summary = (
         f"联网完成：PubChem 补全 {hit_pubchem} 条，公库 MS/MS 命中 {hit_ms2}/{len(targets)} 条"
         f"（MassBank {hit_mb} / MoNA {hit_mona} / 本地MSP {hit_local}）"
@@ -901,7 +1009,165 @@ def get_filtered_indices() -> List[int]:
 
 
 # ==============================================================================
-# Shared Import / Onboarding Form (used both on Welcome Canvas & Import Dialog)
+# Pure Callbacks for Workstation Controls (ZERO st.rerun() needed!)
+# ==============================================================================
+def _cb_nav_step(delta: int) -> None:
+    filtered = get_filtered_indices()
+    if len(filtered) <= 1:
+        return
+    cur_idx = st.session_state["active_target_idx"]
+    pos = filtered.index(cur_idx) if cur_idx in filtered else 0
+    st.session_state["active_target_idx"] = filtered[(pos + delta) % len(filtered)]
+    st.session_state["queue_table_ver"] += 1
+
+
+def _cb_confirm_and_next() -> None:
+    cur_idx = st.session_state["active_target_idx"]
+    if cur_idx in st.session_state["curations"]:
+        st.session_state["curations"][cur_idx]["status"] = "confirmed"
+    jump_to_next_pending(cur_idx)
+
+
+def _cb_skip_and_next() -> None:
+    cur_idx = st.session_state["active_target_idx"]
+    if cur_idx in st.session_state["curations"]:
+        st.session_state["curations"][cur_idx]["status"] = "skipped"
+    jump_to_next_pending(cur_idx)
+
+
+def _cb_reset_current() -> None:
+    cur_idx = st.session_state["active_target_idx"]
+    if cur_idx in st.session_state["curations"]:
+        cur = st.session_state["curations"][cur_idx]
+        cur["status"] = "pending"
+        cur["manual_keep_map"] = {}
+        cur["scan_overrides"] = {}
+    st.session_state["queue_table_ver"] += 1
+    st.session_state["editor_ver"] += 1
+
+
+def _cb_filter_change() -> None:
+    val = st.session_state.get("q1_filter_seg")
+    if val in ("all", "pending", "multi", "confirmed"):
+        st.session_state["queue_filter"] = val
+        st.session_state["queue_table_ver"] += 1
+    else:
+        st.session_state["q1_filter_seg"] = st.session_state["queue_filter"]
+
+
+def _cb_auto_confirm() -> None:
+    n_ac = run_auto_confirm_high_confidence()
+    st.session_state["last_status_toast"] = f"已自动确认 {n_ac} 条高置信度单峰条目"
+
+
+def _cb_queue_select(df_key: str, filtered_snapshot: List[int]) -> None:
+    state = st.session_state.get(df_key)
+    rows = state.get("selection", {}).get("rows", []) if isinstance(state, dict) else []
+    if rows:
+        row_pos = int(rows[0])
+        if 0 <= row_pos < len(filtered_snapshot):
+            st.session_state["active_target_idx"] = filtered_snapshot[row_pos]
+
+
+def _cb_peak_change(t_idx: int, seg_key: str) -> None:
+    val = st.session_state.get(seg_key)
+    if val is not None and t_idx in st.session_state["curations"]:
+        st.session_state["curations"][t_idx]["selected_peak_id"] = val
+        st.session_state["curations"][t_idx]["scan_overrides"] = {}
+        st.session_state["editor_ver"] += 1
+    elif t_idx in st.session_state["curations"]:
+        # Re-lock if user clicked the already-active pill
+        st.session_state[seg_key] = st.session_state["curations"][t_idx]["selected_peak_id"]
+
+
+def _cb_ce_change(t_idx: int, seg_key: str, ce_key: str) -> None:
+    val = st.session_state.get(seg_key)
+    if val is not None:
+        st.session_state[ce_key] = val
+        st.session_state["editor_ver"] += 1
+    else:
+        st.session_state[seg_key] = st.session_state.get(ce_key)
+
+
+def _cb_step_scan(t_idx: int, ce: float, target_scan_num: Optional[int]) -> None:
+    if t_idx not in st.session_state["curations"]:
+        return
+    if target_scan_num is None:
+        st.session_state["curations"][t_idx]["scan_overrides"].pop(ce, None)
+    else:
+        st.session_state["curations"][t_idx]["scan_overrides"][ce] = target_scan_num
+    st.session_state["editor_ver"] += 1
+
+
+def _cb_theo_toggle(cb_key: str, state_key: str) -> None:
+    st.session_state[state_key] = bool(st.session_state.get(cb_key, False))
+    st.session_state["editor_ver"] += 1
+
+
+def _cb_peaks_edited(ed_key: str, t_idx: int, ce: float, scan_num: int, measured_mzs: List[float]) -> None:
+    ed_state = st.session_state.get(ed_key)
+    if not isinstance(ed_state, dict):
+        return
+    edited_rows = ed_state.get("edited_rows", {})
+    if not edited_rows:
+        return
+    cur = st.session_state["curations"].get(t_idx)
+    if cur is None:
+        return
+    manual_map = cur.setdefault("manual_keep_map", {}).setdefault((ce, scan_num), {})
+    for row_idx_raw, changes in edited_rows.items():
+        if "入库" in changes:
+            r_i = int(row_idx_raw)
+            if 0 <= r_i < len(measured_mzs):
+                manual_map[round(float(measured_mzs[r_i]), 5)] = bool(changes["入库"])
+    # Bump editor_ver so next render receives freshly renormalized df_peaks with clean edit state
+    st.session_state["editor_ver"] += 1
+
+
+def _cb_refresh_single_db(t_idx: int) -> None:
+    targets: List[TargetEvent] = st.session_state["targets"]
+    if not (0 <= t_idx < len(targets)):
+        return
+    t = targets[t_idx]
+    cands = st.session_state["candidates_by_target"].get(t_idx, [])
+    if t.en_name:
+        pc = cached_pubchem(t.en_name, t.exact_mass, force_refresh=True)
+        if pc.cid and (pc.mass_verified or t.exact_mass is None):
+            t.cas = t.cas or pc.cas
+            t.smiles = t.smiles or pc.smiles
+            t.inchi = t.inchi or pc.inchi
+            t.inchikey = t.inchikey or pc.inchikey
+    online_refs, _ = cached_public_ms2(
+        t.inchikey,
+        t.en_name,
+        t.polarity,
+        bool(st.session_state["opt_use_massbank"]),
+        bool(st.session_state["opt_use_mona"]),
+        skip_mona_if_massbank_hit=bool(st.session_state["opt_skip_mona_on_mb"]),
+        force_refresh=True,
+    )
+    local_msp = st.session_state.get("local_msp", [])
+    local_refs = (
+        fetch_reference_spectra_combined(t.inchikey, t.en_name, t.polarity, local_msp, t.method_precursor_mz, False, False)
+        if local_msp
+        else []
+    )
+    st.session_state["ref_spectra_by_target"][t_idx] = local_refs + online_refs
+    st.session_state["scored_peaks_by_target"][t_idx] = score_candidate_peaks(
+        cands,
+        st.session_state["ref_spectra_by_target"][t_idx],
+        t.theoretical_precursor_mz,
+        t.ref_rt,
+        t.mrm_q3_quant,
+        t.mrm_q3_qual,
+    )
+    st.session_state["cleaned_rows_cache"] = {}
+    st.session_state["editor_ver"] += 1
+    st.session_state["last_status_toast"] = f"已刷新 {t.cn_name or t.raw_method_name}：命中 {len(local_refs) + len(online_refs)} 张公库谱"
+
+
+# ==============================================================================
+# Shared Import / Onboarding Form
 # ==============================================================================
 def render_import_panel(in_dialog: bool = False) -> None:
     c1, c2 = st.columns([1.15, 1.0])
@@ -961,7 +1227,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
         key="dlg_auto_enrich" if in_dialog else "wel_auto_enrich",
     )
 
-    b1, b2, b3 = st.columns([1.4, 1.3, 1.1])
+    b1, b2, b3 = st.columns([1.35, 1.35, 1.10], vertical_alignment="center")
     with b1:
         do_parse = st.button(
             "🚀 解析数据并进入四宫格工作台",
@@ -1026,7 +1292,6 @@ def render_import_panel(in_dialog: bool = False) -> None:
         st.session_state["last_status_toast"] = summary
         st.rerun()
 
-    # Show existing batch summary & new-compound editor when data already loaded
     if st.session_state["data_ready"]:
         if st.session_state.get("db_batch_summary"):
             st.success(st.session_state["db_batch_summary"])
@@ -1035,7 +1300,6 @@ def render_import_panel(in_dialog: bool = False) -> None:
         if st.session_state.get("db_batch_diag"):
             st.info("接口诊断：" + st.session_state["db_batch_diag"])
 
-        # Uploaded files mini-table
         if st.session_state["mzml_files"]:
             f_rows = [
                 {
@@ -1057,7 +1321,6 @@ def render_import_panel(in_dialog: bool = False) -> None:
             if matched_ev < total_ev:
                 st.warning(f"⚠️ 方法表共 {total_ev} 个事件，但仅有 {matched_ev} 个在当前 mzML 找到匹配通道，请核对文件是否配对。")
 
-        # Editable table for newly discovered compounds not in Master Table
         new_indices = [i for i, t in enumerate(st.session_state["targets"]) if not t.master_matched]
         if new_indices:
             st.markdown(f"**🆕 检测到 {len(new_indices)} 个总表外新增化合物（补充英文名后点击保存并重新联网）**")
@@ -1097,6 +1360,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
                             t.mass_error_mda = (t.method_precursor_mz - t.theoretical_precursor_mz) * 1000.0
                             t.mass_check_ok = abs(t.mass_error_mda) <= 10.0
                             t.notes = "新增化合物(质量校验通过)" if t.mass_check_ok else f"新增化合物(偏差 {t.mass_error_mda:+.1f} mDa)"
+                st.session_state["cleaned_rows_cache"] = {}
                 st.success("已保存！可点击上方「🌐 重新联网补全当前批次公库」拉取 CAS 与公库参考谱。")
 
 
@@ -1169,15 +1433,16 @@ def open_overview_dialog() -> None:
         key="overview_jump_df",
     )
     sel_rows = ev_sel.selection.rows if hasattr(ev_sel, "selection") else []
-    c_j1, c_j2 = st.columns([1.4, 2.6])
+    c_j1, c_j2 = st.columns([1.4, 2.6], vertical_alignment="center")
     with c_j1:
         if st.button("🎯 跳转到选中化合物", type="primary", disabled=(len(sel_rows) == 0), use_container_width=True):
             st.session_state["active_target_idx"] = int(sel_rows[0])
             st.session_state["queue_filter"] = "all"
+            st.session_state["q1_filter_seg"] = "all"
             st.session_state["queue_table_ver"] += 1
             st.rerun()
     with c_j2:
-        st.caption("点击表格中任意一行，再点左侧「🎯 跳转到选中化合物」即可关闭弹窗并定位至该条目。")
+        st.caption("点击表格中任意一行，再点左侧「🎯 跳转到选中化合物」即可定位至该条目。")
 
 
 @st.dialog("📦 岛津 CSV 导出、固定 MOL 与总表维护", width="large")
@@ -1187,7 +1452,6 @@ def open_export_dialog() -> None:
         ["📦 导出岛津 CSV 与 MOL 增量", "📋 导出元数据预设", "📚 180 条总表与 MOL 初始化"]
     )
 
-    # ---- Sub-tab 1: CSV Export + Missing CAS Guard + Fixed MOL ----
     with dt_export:
         if not st.session_state["data_ready"] or not st.session_state["targets"]:
             st.info("尚未解析 mzML 数据。如需先批量补全总表或初始化全部 180 个 `.mol` 文件，请切换到右侧「📚 180 条总表与 MOL 初始化」标签。")
@@ -1214,7 +1478,7 @@ def open_export_dialog() -> None:
                     format_func=lambda x: "化合物 → CE 升序" if x == "by_event_ce" else "CE 升序 → 化合物",
                 )
 
-            mc1, mc2, mc3 = st.columns([1.0, 1.7, 1.1])
+            mc1, mc2, mc3 = st.columns([1.0, 1.7, 1.1], vertical_alignment="bottom")
             with mc1:
                 enable_mol = st.checkbox("写入固定 .mol 路径", value=bool(st.session_state.get("exp_enable_mol", True)))
                 st.session_state["exp_enable_mol"] = enable_mol
@@ -1256,7 +1520,6 @@ def open_export_dialog() -> None:
                     en_name=t.en_name, cas=t.cas, compound_id=t.compound_id, event_no=t.event_no, style=mol_name_style
                 )
 
-            # Pre-export Missing CAS Guard + 1-click inline retry (stays inside dialog!)
             missing_cas_targets = [(idx_m, tm) for idx_m, tm in eligible_targets if not (tm.cas or "").strip()]
             if missing_cas_targets:
                 miss_preview = "、".join(tm.cn_name or tm.en_name or tm.raw_method_name for _, tm in missing_cas_targets[:6])
@@ -1296,11 +1559,10 @@ def open_export_dialog() -> None:
                     prog_r.empty()
                     st.success(f"补全完成：成功补齐 {fixed_n}/{len(missing_cas_targets)} 条 CAS（下方 CSV 已同步更新）。")
 
-            # Incremental new-compound workflow
             new_in_batch = [(idx, t) for idx, t in eligible_targets if not t.master_matched]
             if new_in_batch and enable_mol:
                 st.info(f"🆕 含 {len(new_in_batch)} 个总表外新增化合物，可单独生成它们的 `.mol` 增量包并追加到总表：")
-                nc1, nc2, nc3 = st.columns([1.2, 1.2, 1.2])
+                nc1, nc2, nc3 = st.columns(3, vertical_alignment="center")
                 with nc1:
                     if st.button(f"🧬 生成 {len(new_in_batch)} 个新增 .mol", use_container_width=True, key="dlg_inc_mol"):
                         prog = st.progress(0.0, text="正在获取新增化合物 .mol...")
@@ -1373,7 +1635,6 @@ def open_export_dialog() -> None:
                                 st.session_state["master_df"] = pd.concat([mdf, pd.DataFrame(appended_rows)], ignore_index=True)
                                 st.success(f"已追加 {len(appended_rows)} 条至总表，请到右侧「总表与 MOL 初始化」下载保存！")
 
-            # Build ExportRecords
             export_records: List[ExportRecord] = []
             mol_files_for_zip: Dict[str, str] = {}
             mzml_files: Dict[str, MzMLFileData] = st.session_state["mzml_files"]
@@ -1452,7 +1713,7 @@ def open_export_dialog() -> None:
                         sub = [r for r in export_records if r.ce == ce_val]
                         csv_bundle[f"shimadzu_hram_CE{ce_val:g}_{ts_str}.csv"] = build_shimadzu_csv_bytes(sub, inc_sm, tr_cm)
 
-                dl1, dl2 = st.columns([1.4, 1.2])
+                dl1, dl2 = st.columns([1.3, 1.3], vertical_alignment="center")
                 with dl1:
                     if export_mode == "merged_csv":
                         fn, fb = next(iter(csv_bundle.items()))
@@ -1465,7 +1726,7 @@ def open_export_dialog() -> None:
                             use_container_width=True,
                         )
                 with dl2:
-                    if enable_mol and st.button(f"📦 生成本批次 CSV + .mol 打包 ZIP", use_container_width=True, key="dlg_pack_batch_mol"):
+                    if enable_mol and st.button("📦 生成本批次 CSV + .mol 打包 ZIP", use_container_width=True, key="dlg_pack_batch_mol"):
                         prog = st.progress(0.0, text="正在拉取本批次 .mol...")
                         for pos_i, (_, t) in enumerate(eligible_targets):
                             ckey = _mol_cache_key(t)
@@ -1516,7 +1777,6 @@ def open_export_dialog() -> None:
             else:
                 st.warning("当前筛选条件下没有可导出的记录（请先确认至少一个化合物或切到「全部非跳过条目」）。")
 
-    # ---- Sub-tab 2: Export Global Metadata Presets (decoupled widget keys so values persist across dialog closes) ----
     with dt_presets:
         p1, p2 = st.columns(2)
         style_opts = ["en_cn_ce", "en_space_cn_ce", "raw_ce"]
@@ -1545,7 +1805,6 @@ def open_export_dialog() -> None:
             st.session_state["exp_include_smiles"] = st.checkbox("CSV 中写入 SMILES 与 InChI", value=bool(st.session_state.get("exp_include_smiles", True)), key="_w_exp_include_smiles")
             st.session_state["exp_trailing_comma"] = st.checkbox("严格复刻岛津行尾逗号格式", value=bool(st.session_state.get("exp_trailing_comma", True)), key="_w_exp_trailing_comma")
 
-    # ---- Sub-tab 3: Master Table & 180-Compound MOL Init ----
     with dt_master:
         master_df = st.session_state.get("master_df")
         if master_df is None:
@@ -1570,7 +1829,7 @@ def open_export_dialog() -> None:
                 f"固定 MOL 目录：`{normalize_windows_folder(init_folder)}`"
             )
 
-            mc1, mc2, mc3 = st.columns(3)
+            mc1, mc2, mc3 = st.columns(3, vertical_alignment="center")
             with mc1:
                 if st.button("🔍 ① 批量补全总表 CAS / SMILES", use_container_width=True, key="dlg_fill_master"):
                     prog = st.progress(0.0, text="正在通过 PubChem 批量补全总表...")
@@ -1597,7 +1856,7 @@ def open_export_dialog() -> None:
                     st.session_state["master_df"] = master_df
                     st.success(f"总表补全完成！本次补齐 {ok_cnt} 条，请点右侧下载最新版总表并覆盖仓库 `data/` 文件。")
             with mc2:
-                if st.button(f"🧬 ② 一次性生成全套 {len(master_df)} 种 .mol", use_container_width=True, key="dlg_gen_all_mol"):
+                if st.button(f"🧬 ② 生成全套 {len(master_df)} 种 .mol", use_container_width=True, key="dlg_gen_all_mol"):
                     prog = st.progress(0.0, text="正在生成全套 .mol 二维结构式...")
                     mol_cache_all: Dict[str, Dict[str, str]] = st.session_state["mol_cache"]
                     all_mols: Dict[str, str] = {}
@@ -1658,8 +1917,27 @@ def open_export_dialog() -> None:
 
 
 # ==============================================================================
-# Top Fixed Software Menu Bar (~48px)
+# Top Fixed Software Menu Bar (Pixel-locked height & uniform widths)
 # ==============================================================================
+def _render_settings_popover_body() -> None:
+    st.markdown("**🧹 岛津 SOP 四层除杂规则**")
+    st.slider("SOP 响应主阈值 (%)", 0.5, 20.0, step=0.5, key="cfg_main_rel_pct", help="SOP 4.2 默认 5%")
+    st.slider("公库/MRM 捞回下限 (%)", 0.0, 5.0, step=0.1, key="cfg_rescue_rel_pct", help="命中公库/MRM 低峰优先保留")
+    st.number_input("少峰保底数 (SOP 4.2)", 1, 15, step=1, key="cfg_min_peaks_floor")
+    st.number_input("底噪下限 (counts)", 0, 5000, step=50, key="cfg_min_abs_int")
+    st.number_input("质量容差 (ppm)", 2.0, 50.0, step=1.0, key="cfg_ppm_tol")
+    st.number_input("最小质量容差 (Da)", 0.001, 0.050, step=0.001, format="%.3f", key="cfg_min_da_tol")
+    st.checkbox("保护残留母离子 (SOP 4.2)", key="cfg_protect_prec")
+    st.checkbox("自动剔除无合法子式高响应杂峰", key="cfg_auto_drop_unassigned")
+    st.checkbox("默认替换为理论精确 m/z", key="cfg_replace_theo")
+    st.divider()
+    st.markdown("**🌐 公库检索源**")
+    st.checkbox("启用 MassBank Europe", key="opt_use_massbank")
+    st.checkbox("启用 MoNA REST API", key="opt_use_mona")
+    st.checkbox("MassBank 命中后跳过 MoNA（提速 5 倍）", key="opt_skip_mona_on_mb")
+    st.checkbox("自动用 PubChem 补全 CAS/SMILES", key="opt_auto_pubchem")
+
+
 def render_top_toolbar() -> None:
     targets: List[TargetEvent] = st.session_state["targets"]
     ready = bool(st.session_state["data_ready"] and targets)
@@ -1670,31 +1948,31 @@ def render_top_toolbar() -> None:
 
     with st.container(border=True):
         if not ready:
-            # Clean, uncluttered Welcome toolbar (no greyed-out review buttons!)
-            c0, c1, c2, c3 = st.columns([4.6, 1.35, 1.35, 1.45], vertical_alignment="center")
+            # Equal-width right-hand controls, all locked to 38px height
+            c0, c1, c2, c3 = st.columns([5.0, 1.45, 1.45, 1.45], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>🧪 岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.1</span> "
+                    "<div class='ws-brand'>🧪 岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.2</span> "
                     "<span class='ws-pill ws-pill-slate'>等待导入数据</span></div>",
                     unsafe_allow_html=True,
                 )
             with c1:
-                with st.popover("⚙️ 除杂与公库参数", use_container_width=True):
+                with st.popover("⚙️ 参数设置", use_container_width=True):
                     _render_settings_popover_body()
             with c2:
-                if st.button("📚 总表与 MOL 管理", use_container_width=True, key="tb_wel_export"):
+                if st.button("📚 总表与 MOL", use_container_width=True, key="tb_wel_export"):
                     open_export_dialog()
             with c3:
-                st.link_button("🔗 打开 mzCloud", "https://www.mzcloud.org/", use_container_width=True)
+                st.link_button("🔗 mzCloud", "https://www.mzcloud.org/", use_container_width=True)
             return
 
-        # Active Workstation Toolbar (8 well-proportioned columns, vertically centered, clear of Cloud header)
-        cols = st.columns([1.85, 0.95, 0.95, 0.90, 1.00, 0.35, 0.44, 0.44, 1.28, 0.72, 0.68], vertical_alignment="center")
+        # Active Workstation Toolbar: uniform proportions, pure on_click callbacks (ZERO st.rerun()!)
+        cols = st.columns([1.85, 0.92, 0.92, 0.92, 0.92, 0.30, 0.50, 0.50, 1.35, 0.80, 0.80], vertical_alignment="center")
 
         with cols[0]:
             new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
             st.markdown(
-                f"<div class='ws-brand'>🧪 HRAM v2.1 <span class='ws-pill ws-pill-green'>✅ {n_conf}/{n_total}</span>{new_badge}</div>",
+                f"<div class='ws-brand'>🧪 HRAM v2.2 <span class='ws-pill ws-pill-green'>✅ {n_conf}/{n_total}</span>{new_badge}</div>",
                 unsafe_allow_html=True,
             )
 
@@ -1715,82 +1993,63 @@ def render_top_toolbar() -> None:
                 open_export_dialog()
 
         filtered = get_filtered_indices()
-        cur_idx = st.session_state["active_target_idx"]
-        if filtered and cur_idx not in filtered:
-            cur_idx = filtered[0]
-            st.session_state["active_target_idx"] = cur_idx
-        cur_pos = filtered.index(cur_idx) if (filtered and cur_idx in filtered) else 0
-
         with cols[6]:
-            if st.button("◀", disabled=(len(filtered) <= 1), use_container_width=True, help="上一个化合物", key="tb_prev"):
-                st.session_state["active_target_idx"] = filtered[(cur_pos - 1) % len(filtered)]
-                st.session_state["queue_table_ver"] += 1
-                st.rerun()
+            st.button(
+                "◀",
+                disabled=(len(filtered) <= 1),
+                use_container_width=True,
+                help="上一个化合物",
+                key="tb_prev",
+                on_click=_cb_nav_step,
+                args=(-1,),
+            )
         with cols[7]:
-            if st.button("▶", disabled=(len(filtered) <= 1), use_container_width=True, help="下一个化合物", key="tb_next"):
-                st.session_state["active_target_idx"] = filtered[(cur_pos + 1) % len(filtered)]
-                st.session_state["queue_table_ver"] += 1
-                st.rerun()
+            st.button(
+                "▶",
+                disabled=(len(filtered) <= 1),
+                use_container_width=True,
+                help="下一个化合物",
+                key="tb_next",
+                on_click=_cb_nav_step,
+                args=(1,),
+            )
         with cols[8]:
-            if st.button("✅ 确认并下一个", type="primary", use_container_width=True, key="tb_confirm_next"):
-                st.session_state["curations"][cur_idx]["status"] = "confirmed"
-                jump_to_next_pending(cur_idx)
-                st.rerun()
+            st.button(
+                "✅ 确认并下一个",
+                type="primary",
+                use_container_width=True,
+                key="tb_confirm_next",
+                on_click=_cb_confirm_and_next,
+            )
         with cols[9]:
-            if st.button("🚫 跳过", use_container_width=True, key="tb_skip"):
-                st.session_state["curations"][cur_idx]["status"] = "skipped"
-                jump_to_next_pending(cur_idx)
-                st.rerun()
+            st.button(
+                "🚫 跳过",
+                use_container_width=True,
+                key="tb_skip",
+                on_click=_cb_skip_and_next,
+            )
         with cols[10]:
-            if st.button("↩️ 重置", use_container_width=True, help="重置本化合物手动微调与状态", key="tb_reset"):
-                cur = st.session_state["curations"][cur_idx]
-                cur["status"] = "pending"
-                cur["manual_keep_map"] = {}
-                cur["scan_overrides"] = {}
-                st.session_state["queue_table_ver"] += 1
-                st.rerun()
-
-
-def _render_settings_popover_body() -> None:
-    st.markdown("**🧹 岛津 SOP 四层除杂规则**")
-    st.slider("SOP 响应主阈值 (%)", 0.5, 20.0, step=0.5, key="cfg_main_rel_pct", help="SOP 4.2 默认 5%")
-    st.slider("公库/MRM 捞回下限 (%)", 0.0, 5.0, step=0.1, key="cfg_rescue_rel_pct", help="命中公库/MRM 低峰优先保留")
-    pc1, pc2 = st.columns(2)
-    with pc1:
-        st.number_input("少峰保底数", 1, 15, step=1, key="cfg_min_peaks_floor")
-        st.number_input("容差 (ppm)", 2.0, 50.0, step=1.0, key="cfg_ppm_tol")
-    with pc2:
-        st.number_input("底噪 (counts)", 0, 5000, step=50, key="cfg_min_abs_int")
-        st.number_input("最小容差 (Da)", 0.001, 0.050, step=0.001, format="%.3f", key="cfg_min_da_tol")
-    st.checkbox("保护残留母离子 (SOP 4.2)", key="cfg_protect_prec")
-    st.checkbox("自动剔除无合法子式高响应杂峰", key="cfg_auto_drop_unassigned")
-    st.checkbox("默认替换为理论精确 m/z", key="cfg_replace_theo")
-    st.divider()
-    st.markdown("**🌐 公库检索源**")
-    st.checkbox("启用 MassBank Europe", key="opt_use_massbank")
-    st.checkbox("启用 MoNA REST API", key="opt_use_mona")
-    st.checkbox("MassBank 命中后跳过 MoNA（提速 5 倍）", key="opt_skip_mona_on_mb")
-    st.checkbox("自动用 PubChem 补全 CAS/SMILES", key="opt_auto_pubchem")
+            st.button(
+                "↩️ 重置",
+                use_container_width=True,
+                help="重置本化合物手动微调与状态",
+                key="tb_reset",
+                on_click=_cb_reset_current,
+            )
 
 
 # ==============================================================================
-# Main Four-Quadrant Workstation (Scheme B: 35% Left / 65% Right)
+# Main Four-Quadrant Workstation (ZERO st.rerun() anywhere in this function!)
 # ==============================================================================
 def render_four_quadrant_workstation() -> None:
     cfg = get_cleaning_config()
     targets: List[TargetEvent] = st.session_state["targets"]
 
-    # Show subtle toast if an action just finished
     if st.session_state.get("last_status_toast"):
         st.toast(st.session_state["last_status_toast"], icon="✅")
         st.session_state["last_status_toast"] = ""
 
-    # 35% Left (~524px) | 65% Right (~972px) on 1920x1200 @ 125%
-    col_left, col_right = st.columns([0.355, 0.645])
-
-    # ------------------------------------------------------------------
-    # Resolve active compound & active CE first so Q1/Q2/Q3/Q4 stay 100% synced
-    # ------------------------------------------------------------------
+    # Resolve active compound & CE up front
     filtered_indices = get_filtered_indices()
     if filtered_indices and st.session_state["active_target_idx"] not in filtered_indices:
         st.session_state["active_target_idx"] = filtered_indices[0]
@@ -1803,7 +2062,6 @@ def render_four_quadrant_workstation() -> None:
     ref_spectra: List[ReferenceSpectrum] = st.session_state["ref_spectra_by_target"].get(t_idx, [])
     sorted_ces = sorted(ce_traces.keys())
 
-    # Determine active CE (stored per target so switching compounds remembers CE)
     ce_key = f"active_ce_val_{t_idx}"
     if sorted_ces:
         if ce_key not in st.session_state or st.session_state[ce_key] not in sorted_ces:
@@ -1812,231 +2070,49 @@ def render_four_quadrant_workstation() -> None:
     else:
         active_ce = None
 
-    # ==================================================================
-    # RIGHT COLUMN: Quadrant ② (Top-Right Chrom) & Quadrant ④ (Bottom-Right Mirror)
-    # ==================================================================
-    with col_right:
-        # ---- QUADRANT ②: Multi-CE Overlay Chromatogram + Peak/CE/Scan Strip ----
-        with st.container(border=True):
-            if not ce_traces:
-                st.error("当前上传的 mzML 文件中未找到匹配该事件前体离子的扫描通道。")
-                active_scan, all_ce_scans = None, []
-            else:
-                # Row 1: Candidate Peak Horizontal Pills (cross-CE synced)
-                if scored_peaks:
-                    pid_options = [sp["peak_id"] for sp in scored_peaks]
-                    cur_pid = cur.get("selected_peak_id")
-                    if cur_pid not in pid_options:
-                        cur_pid = pid_options[0]
-                        cur["selected_peak_id"] = cur_pid
+    active_scan, all_ce_scans = get_active_scan_for_target_ce(t_idx, active_ce) if active_ce is not None else (None, [])
 
-                    def _fmt_peak_pill(pid: int) -> str:
-                        sp = next(x for x in scored_peaks if x["peak_id"] == pid)
-                        star = "★" if pid == scored_peaks[0]["peak_id"] else ""
-                        db_s = f" Cos:{sp['best_cosine']:.2f}" if ref_spectra else ""
-                        mrm_s = " MRM" if sp["mrm_hits"] else ""
-                        return f"{star}P{pid} {sp['apex_rt']:.2f}m{db_s}{mrm_s}"
+    local_theo_key = f"q3_theo_{t_idx}_{active_ce}"
+    local_theo_val = bool(st.session_state.get(local_theo_key, cfg.replace_with_theoretical_mz))
+    if active_ce is not None:
+        cleaned_rows, qc_msg, _ = get_cleaned_rows_for_target_ce(
+            t_idx, active_ce, cfg, override_replace_theo=local_theo_val
+        )
+    else:
+        cleaned_rows, qc_msg = [], "无通道数据"
 
-                    pk_bar_l, pk_bar_r = st.columns([0.12, 0.88], vertical_alignment='center')
-                    with pk_bar_l:
-                        st.markdown("<div class='ws-panel-title'>候选峰</div>", unsafe_allow_html=True)
-                    with pk_bar_r:
-                        new_pid = _segmented(
-                            "候选峰",
-                            options=pid_options,
-                            default=cur_pid,
-                            format_func=_fmt_peak_pill,
-                            key=f"q2_peak_seg_{t_idx}_{cur_pid}",
-                        )
-                        if new_pid != cur["selected_peak_id"]:
-                            cur["selected_peak_id"] = new_pid
-                            cur["scan_overrides"] = {}
-                            st.rerun()
-
-                # Row 2: CE Pills + Inline Scan Micro-Stepper
-                r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns([0.46, 0.08, 0.28, 0.08, 0.10], vertical_alignment='center')
-                with r2_c1:
-                    new_ce = _segmented(
-                        "碰撞能量",
-                        options=sorted_ces,
-                        default=active_ce,
-                        format_func=lambda x: f"CE {x:g}",
-                        key=f"q2_ce_seg_{t_idx}",
-                    )
-                    if new_ce != active_ce:
-                        st.session_state[ce_key] = new_ce
-                        st.rerun()
-
-                active_scan, all_ce_scans = get_active_scan_for_target_ce(t_idx, active_ce)
-                scan_nums = [s.scan_num for s in all_ce_scans]
-                pos_s = scan_nums.index(active_scan.scan_num) if (active_scan and active_scan.scan_num in scan_nums) else 0
-
-                with r2_c2:
-                    if st.button("◀", key=f"q2_prev_sc_{t_idx}_{active_ce}", disabled=(not all_ce_scans or pos_s <= 0), use_container_width=True, help="上一 Scan"):
-                        cur["scan_overrides"][active_ce] = all_ce_scans[pos_s - 1].scan_num
-                        st.rerun()
-                with r2_c3:
-                    if active_scan is not None:
-                        st.markdown(
-                            f"<div class='ws-scan-readout'><b>Scan #{active_scan.scan_num}</b> · {active_scan.rt_min:.3f}m · TIC {active_scan.tic:,.0f}</div>",
-                            unsafe_allow_html=True,
-                        )
-                    else:
-                        st.markdown("<div class='ws-scan-readout'>无有效 Scan</div>", unsafe_allow_html=True)
-                with r2_c4:
-                    if st.button("▶", key=f"q2_next_sc_{t_idx}_{active_ce}", disabled=(not all_ce_scans or pos_s >= len(all_ce_scans) - 1), use_container_width=True, help="下一 Scan"):
-                        cur["scan_overrides"][active_ce] = all_ce_scans[pos_s + 1].scan_num
-                        st.rerun()
-                with r2_c5:
-                    if st.button("峰顶", key=f"q2_reset_sc_{t_idx}_{active_ce}", disabled=(active_ce not in cur["scan_overrides"]), use_container_width=True, help="复位至峰顶 Scan"):
-                        cur["scan_overrides"].pop(active_ce, None)
-                        st.rerun()
-
-                # Chromatogram plot (214px compact)
-                chrom_fig = build_multice_chromatogram_fig(
-                    ce_traces=ce_traces,
-                    candidates=cands,
-                    selected_peak_id=cur.get("selected_peak_id"),
-                    active_scan_rt=active_scan.rt_min if active_scan else None,
-                    ref_rt=t.ref_rt,
-                    rt_start=t.rt_start,
-                    rt_end=t.rt_end,
-                    height=205,
-                )
-                st.plotly_chart(chrom_fig, use_container_width=True, config={"displayModeBar": False})
-
-        # Compute cleaned rows once for both Q4 (Mirror Plot) and Q3 (Fragment Table)
-        local_theo_key = f"q3_theo_{t_idx}_{active_ce}"
-        local_theo_val = bool(st.session_state.get(local_theo_key, cfg.replace_with_theoretical_mz))
-        if active_ce is not None:
-            cleaned_rows, qc_msg, _ = get_cleaned_rows_for_target_ce(
-                t_idx, active_ce, cfg, override_replace_theo=local_theo_val
-            )
-        else:
-            cleaned_rows, qc_msg = [], "无通道数据"
-
-        # ---- QUADRANT ④: Measured vs Public DB Mirror Plot ----
-        with st.container(border=True):
-            mc1, mc2, mc3, mc4 = st.columns([0.60, 0.13, 0.13, 0.14], vertical_alignment='center')
-            ranked_refs = rank_reference_spectra_for_ce(active_scan, ref_spectra, active_ce) if (active_scan and active_ce is not None) else []
-            selected_sim = None
-
-            with mc1:
-                if ranked_refs:
-                    ref_idx_opt = list(range(len(ranked_refs)))
-                    saved_ri = cur.get("ref_idx_override", {}).get(active_ce, 0)
-                    if saved_ri >= len(ranked_refs):
-                        saved_ri = 0
-                    chosen_ri = st.selectbox(
-                        "参考谱",
-                        options=ref_idx_opt,
-                        index=saved_ri,
-                        format_func=lambda k: (
-                            f"{ranked_refs[k].ref_spectrum.source} | {ranked_refs[k].ref_spectrum.accession} "
-                            f"| CE:{ranked_refs[k].ref_spectrum.collision_energy_str or '?'} "
-                            f"| Cos:{ranked_refs[k].cosine:.3f}/Ent:{ranked_refs[k].entropy:.3f} ({ranked_refs[k].matched_peaks}峰)"
-                        ),
-                        label_visibility="collapsed",
-                        key=f"q4_ref_sel_{t_idx}_{active_ce}",
-                    )
-                    cur.setdefault("ref_idx_override", {})[active_ce] = chosen_ri
-                    selected_sim = ranked_refs[chosen_ri]
-                else:
-                    st.markdown(
-                        "<div class='ws-scan-readout' style='text-align:left;color:#64748B;'>暂无公库参考谱（已启用子式与 MRM 辅助校验，可点右侧刷新或查 mzCloud）</div>",
-                        unsafe_allow_html=True,
-                    )
-
-            with mc2:
-                show_dropped = st.checkbox("显示杂峰", value=True, key=f"q4_drop_{t_idx}")
-
-            with mc3:
-                if st.button("🌐 刷新", key=f"q4_refresh_{t_idx}", use_container_width=True, help="强制重新联网查询本化合物 PubChem 与 MassBank/MoNA"):
-                    with st.spinner("正在刷新公库..."):
-                        if t.en_name:
-                            pc = cached_pubchem(t.en_name, t.exact_mass, force_refresh=True)
-                            if pc.cid and (pc.mass_verified or t.exact_mass is None):
-                                t.cas = t.cas or pc.cas
-                                t.smiles = t.smiles or pc.smiles
-                                t.inchi = t.inchi or pc.inchi
-                                t.inchikey = t.inchikey or pc.inchikey
-                        online_refs, _ = cached_public_ms2(
-                            t.inchikey,
-                            t.en_name,
-                            t.polarity,
-                            bool(st.session_state["opt_use_massbank"]),
-                            bool(st.session_state["opt_use_mona"]),
-                            skip_mona_if_massbank_hit=bool(st.session_state["opt_skip_mona_on_mb"]),
-                            force_refresh=True,
-                        )
-                        local_msp = st.session_state.get("local_msp", [])
-                        local_refs = (
-                            fetch_reference_spectra_combined(t.inchikey, t.en_name, t.polarity, local_msp, t.method_precursor_mz, False, False)
-                            if local_msp
-                            else []
-                        )
-                        st.session_state["ref_spectra_by_target"][t_idx] = local_refs + online_refs
-                        st.session_state["scored_peaks_by_target"][t_idx] = score_candidate_peaks(
-                            cands,
-                            st.session_state["ref_spectra_by_target"][t_idx],
-                            t.theoretical_precursor_mz,
-                            t.ref_rt,
-                            t.mrm_q3_quant,
-                            t.mrm_q3_qual,
-                        )
-                    st.rerun()
-
-            with mc4:
-                st.link_button("🔗 mzCloud", build_mzcloud_url(t.en_name, t.inchikey), use_container_width=True)
-
-            mirror_fig = build_mirror_plot_fig(
-                cleaned_rows=cleaned_rows,
-                ref_spectrum=selected_sim.ref_spectrum if selected_sim else None,
-                cosine=selected_sim.cosine if selected_sim else 0.0,
-                entropy=selected_sim.entropy if selected_sim else 0.0,
-                show_dropped=show_dropped,
-                mrm_q3_quant=t.mrm_q3_quant,
-                mrm_q3_qual=t.mrm_q3_qual,
-                precursor_mz=t.theoretical_precursor_mz or t.method_precursor_mz,
-                ce=active_ce or 0.0,
-                height=312,
-            )
-            st.plotly_chart(mirror_fig, use_container_width=True, config={"displayModeBar": "hover"})
+    col_left, col_right = st.columns([0.355, 0.645])
 
     # ==================================================================
-    # LEFT COLUMN: Quadrant ① (Top-Left Compound Queue) & Quadrant ③ (Bottom-Left Fragment Table)
+    # LEFT COLUMN: Q1 (Compound Queue) & Q3 (6-Column Fragment Editor)
     # ==================================================================
     with col_left:
-        # ---- QUADRANT ①: Compound Queue (Clickable Grid) ----
+        # ---- QUADRANT ①: Compound Queue ----
         with st.container(border=True):
             n_all = len(targets)
             n_pend = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "pending")
             n_multi = sum(1 for i in range(n_all) if len(st.session_state["candidates_by_target"].get(i, [])) > 1 or targets[i].is_isomer_group)
             n_conf = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "confirmed")
 
-            qf1, qf2 = st.columns([0.78, 0.22], vertical_alignment='center')
+            qf1, qf2 = st.columns([0.76, 0.24], vertical_alignment="center")
             with qf1:
-                new_fmode = _segmented(
+                # Static labels (never mutate across reruns -> zero ButtonGroup drift!)
+                _segmented_cb(
                     "筛选",
                     options=["all", "pending", "multi", "confirmed"],
-                    default=st.session_state.get("queue_filter", "all"),
-                    format_func=lambda m: {
-                        "all": f"全({n_all})",
-                        "pending": f"待({n_pend})",
-                        "multi": f"多({n_multi})",
-                        "confirmed": f"已({n_conf})",
-                    }[m],
+                    current_val=st.session_state.get("queue_filter", "all"),
+                    format_func=lambda m: {"all": "全部", "pending": "待核", "multi": "多峰", "confirmed": "已审"}[m],
                     key="q1_filter_seg",
+                    on_change=_cb_filter_change,
                 )
-                if new_fmode != st.session_state["queue_filter"]:
-                    st.session_state["queue_filter"] = new_fmode
-                    st.session_state["queue_table_ver"] += 1
-                    st.rerun()
             with qf2:
-                if st.button("⚡快审", use_container_width=True, help="一键自动确认高置信度单峰条目", key="q1_autoconf"):
-                    n_ac = run_auto_confirm_high_confidence()
-                    st.session_state["last_status_toast"] = f"已自动确认 {n_ac} 条高置信度单峰条目"
-                    st.rerun()
+                st.button(
+                    "⚡ 快审",
+                    use_container_width=True,
+                    help=f"一键确认高置信单峰（待核:{n_pend} | 多峰:{n_multi} | 已审:{n_conf}）",
+                    key="q1_autoconf",
+                    on_click=_cb_auto_confirm,
+                )
 
             if not filtered_indices:
                 st.success("当前筛选条件下已无待处理条目！")
@@ -2063,13 +2139,14 @@ def render_four_quadrant_workstation() -> None:
                         }
                     )
 
-                df_queue = pd.DataFrame(q_rows)
-                q_event = st.dataframe(
-                    df_queue,
+                df_key = f"q1_queue_df_v{st.session_state['queue_table_ver']}_{st.session_state['queue_filter']}"
+                _snap_filtered = list(filtered_indices)
+                st.dataframe(
+                    pd.DataFrame(q_rows),
                     use_container_width=True,
                     hide_index=True,
                     height=236,
-                    on_select="rerun",
+                    on_select=lambda _k=df_key, _f=_snap_filtered: _cb_queue_select(_k, _f),
                     selection_mode="single-row",
                     column_config={
                         " ": st.column_config.TextColumn(" ", width="small"),
@@ -2079,44 +2156,37 @@ def render_four_quadrant_workstation() -> None:
                         "峰": st.column_config.NumberColumn("峰", width="small", format="%d"),
                         "Cos": st.column_config.NumberColumn("Cos", width="small", format="%.2f"),
                     },
-                    key=f"q1_queue_df_v{st.session_state['queue_table_ver']}_{st.session_state['queue_filter']}",
+                    key=df_key,
                 )
-                sel_q = q_event.selection.rows if hasattr(q_event, "selection") else []
-                if sel_q:
-                    picked_target_idx = filtered_indices[int(sel_q[0])]
-                    if picked_target_idx != t_idx:
-                        st.session_state["active_target_idx"] = picked_target_idx
-                        st.rerun()
 
-        # ---- QUADRANT ③: Compact 6-Column Editable Fragment Table ----
+        # ---- QUADRANT ③: Compact 6-Column Fragment Editor ----
         with st.container(border=True):
             kept_cnt = sum(1 for r in cleaned_rows if r.keep)
-            qh1, qh2, qh3 = st.columns([0.46, 0.27, 0.27], vertical_alignment='center')
+            qh1, qh2, qh3 = st.columns([0.46, 0.27, 0.27], vertical_alignment="center")
             with qh1:
                 st.markdown(
                     f"<div class='ws-panel-title'>碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)}峰</span></div>",
                     unsafe_allow_html=True,
                 )
             with qh2:
-                new_theo = st.checkbox("理论m/z", value=local_theo_val, key=f"q3_theo_cb_{t_idx}_{active_ce}", help="SOP 4.2: 将通过子式验证的碎片与母离子替换为理论精确 m/z")
-                if new_theo != local_theo_val:
-                    st.session_state[local_theo_key] = new_theo
-                    st.rerun()
+                theo_cb_key = f"q3_theo_cb_{t_idx}_{active_ce}"
+                if theo_cb_key not in st.session_state:
+                    st.session_state[theo_cb_key] = local_theo_val
+                st.checkbox(
+                    "理论m/z",
+                    key=theo_cb_key,
+                    on_change=_cb_theo_toggle,
+                    args=(theo_cb_key, local_theo_key),
+                    help="SOP 4.2: 将通过子式验证的碎片与母离子替换为理论精确 m/z",
+                )
             with qh3:
                 full_cols = st.checkbox("完整列", value=False, key="q3_full_cols", help="切换精简 6 列 / 完整 14 列诊断视图")
 
-            # Compact single-line compound micro-badge bar
             prec_disp = t.theoretical_precursor_mz or t.method_precursor_mz
             qc_cls = "ws-pill-amber" if ("弱信号" in qc_msg or "饱和" in qc_msg) else "ws-pill-green"
-            qc_short = qc_msg.split("（")[0].split("(")[0].strip()
-            if active_scan is not None:
-                qc_short = f"BPI {active_scan.bpi:,.0f}"
-            iso_chip = f"<span class='ws-pill ws-pill-amber'>⚠️异构体</span>" if t.is_isomer_group else ""
-            mass_chip = (
-                "<span class='ws-pill ws-pill-red'>❌质量偏</span>"
-                if not t.mass_check_ok
-                else ""
-            )
+            qc_short = f"BPI {active_scan.bpi:,.0f}" if active_scan is not None else "无信号"
+            iso_chip = "<span class='ws-pill ws-pill-amber'>⚠️异构体</span>" if t.is_isomer_group else ""
+            mass_chip = "<span class='ws-pill ws-pill-red'>❌质量偏</span>" if not t.mass_check_ok else ""
             cas_chip = f"<span class='ws-pill ws-pill-slate'>CAS:{t.cas}</span>" if t.cas else "<span class='ws-pill ws-pill-amber'>无CAS</span>"
             st.markdown(
                 f"<div class='ws-meta-bar'>"
@@ -2151,32 +2221,192 @@ def render_four_quadrant_workstation() -> None:
                         "标签": st.column_config.TextColumn("标签", width="small"),
                     }
 
-                edited_df = st.data_editor(
+                ed_key = f"q3_ed_{t_idx}_{active_ce}_{active_scan.scan_num}_{local_theo_val}_{full_cols}_v{st.session_state['editor_ver']}"
+                measured_mzs_snap = [r.measured_mz for r in cleaned_rows]
+                st.data_editor(
                     df_peaks,
                     use_container_width=True,
                     hide_index=True,
                     height=274,
                     disabled=[c for c in df_peaks.columns if c != "入库"],
                     column_config=col_cfg,
-                    key=f"q3_editor_{t_idx}_{active_ce}_{active_scan.scan_num}_{local_theo_val}_{full_cols}",
+                    key=ed_key,
+                    on_change=_cb_peaks_edited,
+                    args=(ed_key, t_idx, active_ce, active_scan.scan_num, measured_mzs_snap),
                 )
-
-                # Index-aligned diff check (safe under compact/full toggle AND theoretical m/z toggle!)
-                changed = False
-                new_flags_series = edited_df["入库"]
-                old_flags_series = df_peaks["入库"]
-                for orig_idx in old_flags_series.index:
-                    if bool(new_flags_series.loc[orig_idx]) != bool(old_flags_series.loc[orig_idx]):
-                        changed = True
-                        break
-                if changed:
-                    manual_map = cur.setdefault("manual_keep_map", {}).setdefault((active_ce, active_scan.scan_num), {})
-                    for orig_idx, keep_v in new_flags_series.items():
-                        mz_orig = cleaned_rows[int(orig_idx)].measured_mz
-                        manual_map[round(float(mz_orig), 5)] = bool(keep_v)
-                    st.rerun()
             else:
                 st.caption("当前 CE 选定位置无有效碎片峰。")
+
+    # ==================================================================
+    # RIGHT COLUMN: Q2 (Multi-CE Chrom) & Q4 (Mirror Plot)
+    # ==================================================================
+    with col_right:
+        # ---- QUADRANT ②: Multi-CE Overlay Chromatogram ----
+        with st.container(border=True):
+            if not ce_traces:
+                st.error("当前上传的 mzML 文件中未找到匹配该事件前体离子的扫描通道。")
+            else:
+                if scored_peaks:
+                    pid_options = [sp["peak_id"] for sp in scored_peaks]
+                    cur_pid = cur.get("selected_peak_id")
+                    if cur_pid not in pid_options:
+                        cur_pid = pid_options[0]
+                        cur["selected_peak_id"] = cur_pid
+
+                    def _fmt_peak_pill(pid: int) -> str:
+                        sp = next(x for x in scored_peaks if x["peak_id"] == pid)
+                        star = "★" if pid == scored_peaks[0]["peak_id"] else ""
+                        db_s = f" Cos:{sp['best_cosine']:.2f}" if ref_spectra else ""
+                        mrm_s = " MRM" if sp["mrm_hits"] else ""
+                        return f"{star}P{pid} {sp['apex_rt']:.2f}m{db_s}{mrm_s}"
+
+                    pk_bar_l, pk_bar_r = st.columns([0.11, 0.89], vertical_alignment="center")
+                    with pk_bar_l:
+                        st.markdown("<div class='ws-panel-title'>候选峰</div>", unsafe_allow_html=True)
+                    with pk_bar_r:
+                        pk_seg_key = f"q2_peak_seg_{t_idx}"
+                        st.session_state[pk_seg_key] = cur_pid
+                        _segmented_cb(
+                            "候选峰",
+                            options=pid_options,
+                            current_val=cur_pid,
+                            format_func=_fmt_peak_pill,
+                            key=pk_seg_key,
+                            on_change=_cb_peak_change,
+                            args=(t_idx, pk_seg_key),
+                        )
+
+                r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns([0.44, 0.08, 0.30, 0.08, 0.10], vertical_alignment="center")
+                with r2_c1:
+                    ce_seg_key = f"q2_ce_seg_{t_idx}"
+                    st.session_state[ce_seg_key] = active_ce
+                    _segmented_cb(
+                        "碰撞能量",
+                        options=sorted_ces,
+                        current_val=active_ce,
+                        format_func=lambda x: f"CE {x:g}",
+                        key=ce_seg_key,
+                        on_change=_cb_ce_change,
+                        args=(t_idx, ce_seg_key, ce_key),
+                    )
+
+                scan_nums = [s.scan_num for s in all_ce_scans]
+                pos_s = scan_nums.index(active_scan.scan_num) if (active_scan and active_scan.scan_num in scan_nums) else 0
+                prev_sc_num = all_ce_scans[pos_s - 1].scan_num if (all_ce_scans and pos_s > 0) else None
+                next_sc_num = all_ce_scans[pos_s + 1].scan_num if (all_ce_scans and pos_s < len(all_ce_scans) - 1) else None
+
+                with r2_c2:
+                    st.button(
+                        "◀",
+                        key=f"q2_prev_sc_{t_idx}_{active_ce}",
+                        disabled=(prev_sc_num is None),
+                        use_container_width=True,
+                        help="上一 Scan",
+                        on_click=_cb_step_scan,
+                        args=(t_idx, active_ce, prev_sc_num),
+                    )
+                with r2_c3:
+                    if active_scan is not None:
+                        st.markdown(
+                            f"<div class='ws-scan-readout'><b>Scan #{active_scan.scan_num}</b> · {active_scan.rt_min:.3f}m · TIC {active_scan.tic:,.0f}</div>",
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        st.markdown("<div class='ws-scan-readout'>无有效 Scan</div>", unsafe_allow_html=True)
+                with r2_c4:
+                    st.button(
+                        "▶",
+                        key=f"q2_next_sc_{t_idx}_{active_ce}",
+                        disabled=(next_sc_num is None),
+                        use_container_width=True,
+                        help="下一 Scan",
+                        on_click=_cb_step_scan,
+                        args=(t_idx, active_ce, next_sc_num),
+                    )
+                with r2_c5:
+                    st.button(
+                        "峰顶",
+                        key=f"q2_reset_sc_{t_idx}_{active_ce}",
+                        disabled=(active_ce not in cur["scan_overrides"]),
+                        use_container_width=True,
+                        help="复位至峰顶 Scan",
+                        on_click=_cb_step_scan,
+                        args=(t_idx, active_ce, None),
+                    )
+
+                chrom_fig = build_multice_chromatogram_fig(
+                    ce_traces=ce_traces,
+                    candidates=cands,
+                    selected_peak_id=cur.get("selected_peak_id"),
+                    active_scan_rt=active_scan.rt_min if active_scan else None,
+                    ref_rt=t.ref_rt,
+                    rt_start=t.rt_start,
+                    rt_end=t.rt_end,
+                    height=205,
+                )
+                st.plotly_chart(chrom_fig, use_container_width=True, config={"displayModeBar": False})
+
+        # ---- QUADRANT ④: Measured vs Public DB Mirror Plot ----
+        with st.container(border=True):
+            mc1, mc2, mc3, mc4 = st.columns([0.58, 0.14, 0.14, 0.14], vertical_alignment="center")
+            ranked_refs = rank_reference_spectra_for_ce(active_scan, ref_spectra, active_ce) if (active_scan and active_ce is not None) else []
+            selected_sim = None
+
+            with mc1:
+                if ranked_refs:
+                    ref_idx_opt = list(range(len(ranked_refs)))
+                    saved_ri = cur.get("ref_idx_override", {}).get(active_ce, 0)
+                    if saved_ri >= len(ranked_refs):
+                        saved_ri = 0
+                    chosen_ri = st.selectbox(
+                        "参考谱",
+                        options=ref_idx_opt,
+                        index=saved_ri,
+                        format_func=lambda k: (
+                            f"{ranked_refs[k].ref_spectrum.source} | {ranked_refs[k].ref_spectrum.accession} "
+                            f"| CE:{ranked_refs[k].ref_spectrum.collision_energy_str or '?'} "
+                            f"| Cos:{ranked_refs[k].cosine:.3f}/Ent:{ranked_refs[k].entropy:.3f} ({ranked_refs[k].matched_peaks}峰)"
+                        ),
+                        label_visibility="collapsed",
+                        key=f"q4_ref_sel_{t_idx}_{active_ce}",
+                    )
+                    cur.setdefault("ref_idx_override", {})[active_ce] = chosen_ri
+                    selected_sim = ranked_refs[chosen_ri]
+                else:
+                    st.markdown(
+                        "<div class='ws-scan-readout' style='justify-content:flex-start;color:#64748B;'>暂无公库参考谱（已启用子式与 MRM 辅助校验）</div>",
+                        unsafe_allow_html=True,
+                    )
+
+            with mc2:
+                show_dropped = st.checkbox("显示杂峰", value=True, key=f"q4_drop_{t_idx}")
+
+            with mc3:
+                st.button(
+                    "🌐 刷新",
+                    key=f"q4_refresh_{t_idx}",
+                    use_container_width=True,
+                    help="强制重新联网查询本化合物 PubChem 与 MassBank/MoNA",
+                    on_click=_cb_refresh_single_db,
+                    args=(t_idx,),
+                )
+
+            with mc4:
+                st.link_button("🔗 mzCloud", build_mzcloud_url(t.en_name, t.inchikey), use_container_width=True)
+
+            mirror_fig = build_mirror_plot_fig(
+                cleaned_rows=cleaned_rows,
+                ref_spectrum=selected_sim.ref_spectrum if selected_sim else None,
+                cosine=selected_sim.cosine if selected_sim else 0.0,
+                entropy=selected_sim.entropy if selected_sim else 0.0,
+                show_dropped=show_dropped,
+                mrm_q3_quant=t.mrm_q3_quant,
+                mrm_q3_qual=t.mrm_q3_qual,
+                precursor_mz=t.theoretical_precursor_mz or t.method_precursor_mz,
+                ce=active_ce or 0.0,
+                height=312,
+            )
+            st.plotly_chart(mirror_fig, use_container_width=True, config={"displayModeBar": "hover"})
 
 
 # ==============================================================================
@@ -2189,7 +2419,6 @@ def main() -> None:
     render_top_toolbar()
 
     if not workstation_mode:
-        # Balanced, centered Welcome & Quick-Import Canvas (avoids top-crowding & empty lower half)
         st.markdown(
             """
             <div class="ws-hero">
@@ -2204,7 +2433,6 @@ def main() -> None:
         with st.container(border=True):
             render_import_panel(in_dialog=False)
 
-        # Crisp 4-step workflow guide cards filling the lower balanced area
         st.markdown(
             """
             <div class="ws-step-grid">
