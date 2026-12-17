@@ -77,138 +77,224 @@ DEFAULT_MOL_FOLDER = r"D:\OneDrive - SHIMADZU\MOL"
 # ==============================================================================
 # Workstation CSS (Desktop-style zero-scroll density for 1536x804 CSS viewport)
 # ==============================================================================
-def inject_workstation_css() -> None:
+def inject_workstation_css(workstation_mode: bool = False) -> None:
+    """
+    Inject clean desktop-workstation CSS:
+    - Always clears Streamlit Cloud's top header bar (Fork / GitHub / menu) cleanly with padding-top: 3.1rem.
+    - Forces cohesive scientific navy primary button color even if .streamlit/config.toml is absent.
+    - Only applies tight single-screen spacing in 4-quadrant workstation mode; keeps Welcome/Import spacious & centered.
+    """
+    gap_css = "gap: 0.42rem !important;" if workstation_mode else "gap: 0.72rem !important;"
+    pad_lr = "0.85rem" if workstation_mode else "2.0rem"
+    max_w = "100%" if workstation_mode else "1180px"
+    pad_top = "3.05rem" if workstation_mode else "3.4rem"
+
     st.markdown(
-        """
+        f"""
         <style>
-        /* Hide unused sidebar & minimize top header space */
-        [data-testid="stSidebar"], [data-testid="collapsedControl"] {
+        /* Hide unused sidebar & footer, keep Streamlit Cloud header intact without overlap */
+        [data-testid="stSidebar"], [data-testid="collapsedControl"] {{
             display: none !important;
-        }
-        header[data-testid="stHeader"] {
-            height: 2.0rem !important;
-            background: transparent !important;
-        }
-        footer {
+        }}
+        footer {{
             display: none !important;
-        }
+        }}
+        header[data-testid="stHeader"] {{
+            background: rgba(248, 250, 252, 0.92) !important;
+            border-bottom: 1px solid #E2E8F0 !important;
+        }}
 
-        /* Tight full-bleed workstation canvas */
-        .block-container {
-            padding-top: 1.55rem !important;
-            padding-bottom: 0.25rem !important;
-            padding-left: 0.75rem !important;
-            padding-right: 0.75rem !important;
-            max-width: 100% !important;
-        }
+        /* Global canvas background & safe clearance below Cloud header */
+        .stApp {{
+            background-color: #F4F7FA !important;
+        }}
+        .block-container {{
+            padding-top: {pad_top} !important;
+            padding-bottom: 0.55rem !important;
+            padding-left: {pad_lr} !important;
+            padding-right: {pad_lr} !important;
+            max-width: {max_w} !important;
+            margin: 0 auto !important;
+        }}
 
-        /* Tighten vertical gaps between blocks */
-        div[data-testid="stVerticalBlock"] {
-            gap: 0.34rem !important;
-        }
-        div[data-testid="stHorizontalBlock"] {
-            gap: 0.45rem !important;
-        }
+        /* Vertical & horizontal spacing tuned per mode */
+        div[data-testid="stVerticalBlock"] {{
+            {gap_css}
+        }}
+        div[data-testid="stHorizontalBlock"] {{
+            gap: 0.55rem !important;
+        }}
 
-        /* Compact bordered quadrant cards */
-        div[data-testid="stVerticalBlockBorderWrapper"] {
-            padding: 0.42rem 0.52rem !important;
-            border-radius: 7px !important;
+        /* Scientific card containers */
+        div[data-testid="stVerticalBlockBorderWrapper"] {{
+            padding: {"0.48rem 0.58rem" if workstation_mode else "1.05rem 1.25rem"} !important;
+            border-radius: 8px !important;
             background-color: #FFFFFF !important;
-            border: 1px solid #DCE3EC !important;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03) !important;
-        }
+            border: 1px solid #D8E1EC !important;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+        }}
 
-        /* Crisp compact buttons */
+        /* Enforce scientific navy primary button regardless of config.toml */
+        button[kind="primary"], button[data-testid="stBaseButton-primary"] {{
+            background-color: #1F4E78 !important;
+            border-color: #1F4E78 !important;
+            color: #FFFFFF !important;
+        }}
+        button[kind="primary"]:hover, button[data-testid="stBaseButton-primary"]:hover {{
+            background-color: #163A59 !important;
+            border-color: #163A59 !important;
+        }}
+
+        /* Crisp unified button & popover alignment */
         .stButton > button, .stDownloadButton > button, .stLinkButton > a,
-        div[data-testid="stPopover"] > button {
-            min-height: 1.95rem !important;
-            height: 1.95rem !important;
-            padding: 0.12rem 0.52rem !important;
-            font-size: 0.80rem !important;
-            line-height: 1.1 !important;
-            border-radius: 5px !important;
+        div[data-testid="stPopover"] > button {{
+            min-height: {"2.05rem" if workstation_mode else "2.35rem"} !important;
+            padding: {"0.18rem 0.60rem" if workstation_mode else "0.35rem 0.90rem"} !important;
+            font-size: {"0.81rem" if workstation_mode else "0.88rem"} !important;
+            line-height: 1.2 !important;
+            border-radius: 6px !important;
             white-space: nowrap !important;
-        }
+        }}
 
-        /* Compact selectboxes, checkboxes, and radio/segmented controls */
-        div[data-baseweb="select"] > div {
-            min-height: 1.95rem !important;
-            font-size: 0.80rem !important;
-        }
-        div[data-testid="stCheckbox"] {
-            padding-top: 0.12rem !important;
+        /* Fix st.popover container vertical margin drift */
+        div[data-testid="stPopover"] {{
+            margin-top: 0 !important;
             margin-bottom: 0 !important;
-        }
-        div[data-testid="stCheckbox"] label p {
-            font-size: 0.79rem !important;
-        }
-        div[data-testid="stRadio"] > div {
-            gap: 0.35rem !important;
-        }
-        div[data-testid="stRadio"] label p {
-            font-size: 0.78rem !important;
-        }
+        }}
 
-        /* Toolbar & inline micro-badges */
-        .ws-brand {
+        /* Compact selectboxes & checkboxes in workstation mode */
+        div[data-baseweb="select"] > div {{
+            min-height: {"2.00rem" if workstation_mode else "2.30rem"} !important;
+            font-size: 0.81rem !important;
+        }}
+        div[data-testid="stCheckbox"] {{
+            padding-top: 0.1rem !important;
+            margin-bottom: 0 !important;
+        }}
+        div[data-testid="stCheckbox"] label p {{
+            font-size: 0.80rem !important;
+        }}
+
+        /* Brand, Pills, Meta Bar, Welcome Hero */
+        .ws-brand {{
             display: inline-flex;
             align-items: center;
-            gap: 6px;
+            gap: 8px;
             font-weight: 700;
-            font-size: 0.94rem;
+            font-size: 0.96rem;
             color: #1F4E78;
             letter-spacing: -0.01em;
-            padding-top: 3px;
             white-space: nowrap;
-        }
-        .ws-pill {
+        }}
+        .ws-pill {{
             display: inline-block;
-            padding: 1px 7px;
+            padding: 2px 8px;
             border-radius: 10px;
             font-size: 0.73rem;
             font-weight: 600;
             vertical-align: middle;
-        }
-        .ws-pill-blue { background: #E0F2FE; color: #0369A1; }
-        .ws-pill-green { background: #DCFCE7; color: #15803D; }
-        .ws-pill-amber { background: #FEF3C7; color: #B45309; }
-        .ws-pill-red { background: #FEE2E2; color: #B91C1C; }
-        .ws-pill-slate { background: #F1F5F9; color: #475569; }
-        .ws-pill-purple { background: #F3E8FF; color: #6D28D9; }
+        }}
+        .ws-pill-blue {{ background: #E0F2FE; color: #0369A1; }}
+        .ws-pill-green {{ background: #DCFCE7; color: #15803D; }}
+        .ws-pill-amber {{ background: #FEF3C7; color: #B45309; }}
+        .ws-pill-red {{ background: #FEE2E2; color: #B91C1C; }}
+        .ws-pill-slate {{ background: #F1F5F9; color: #475569; }}
+        .ws-pill-purple {{ background: #F3E8FF; color: #6D28D9; }}
 
-        .ws-meta-bar {
+        .ws-meta-bar {{
             display: flex;
             flex-wrap: wrap;
             align-items: center;
             gap: 5px;
-            padding: 3px 6px;
+            padding: 4px 8px;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
             border-radius: 5px;
             font-size: 0.76rem;
             color: #334155;
             line-height: 1.35;
-        }
-        .ws-panel-title {
+        }}
+        .ws-panel-title {{
             font-weight: 700;
-            font-size: 0.82rem;
+            font-size: 0.83rem;
             color: #1F4E78;
-            padding-top: 3px;
             white-space: nowrap;
-        }
-        .ws-scan-readout {
+        }}
+        .ws-scan-readout {{
             text-align: center;
-            font-size: 0.76rem;
+            font-size: 0.77rem;
             color: #334155;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
             border-radius: 5px;
-            padding: 4px 6px;
+            padding: 5px 8px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
-        }
+        }}
+        .ws-info-chip {{
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 12px;
+            background: #EFF6FF;
+            border: 1px solid #BFDBFE;
+            border-radius: 6px;
+            font-size: 0.82rem;
+            color: #1E40AF;
+            margin: 4px 0 6px 0;
+        }}
+        .ws-hero {{
+            background: linear-gradient(135deg, #1F4E78 0%, #2B6CB0 100%);
+            color: #FFFFFF;
+            border-radius: 10px;
+            padding: 18px 24px;
+            margin-bottom: 4px;
+            box-shadow: 0 2px 6px rgba(31, 78, 120, 0.14);
+        }}
+        .ws-hero-title {{
+            font-size: 1.22rem;
+            font-weight: 700;
+            margin-bottom: 5px;
+        }}
+        .ws-hero-sub {{
+            font-size: 0.86rem;
+            color: #E2E8F0;
+            line-height: 1.45;
+        }}
+        .ws-step-grid {{
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+            margin-top: 6px;
+        }}
+        .ws-step-card {{
+            background: #FFFFFF;
+            border: 1px solid #DCE3EC;
+            border-radius: 8px;
+            padding: 12px 14px;
+        }}
+        .ws-step-num {{
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: #1F4E78;
+            background: #E0F2FE;
+            display: inline-block;
+            padding: 1px 7px;
+            border-radius: 10px;
+            margin-bottom: 6px;
+        }}
+        .ws-step-t {{
+            font-size: 0.86rem;
+            font-weight: 700;
+            color: #1E293B;
+            margin-bottom: 4px;
+        }}
+        .ws-step-d {{
+            font-size: 0.77rem;
+            color: #64748B;
+            line-height: 1.4;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -849,7 +935,10 @@ def render_import_panel(in_dialog: bool = False) -> None:
             except Exception as e:
                 st.error(f"总表解析失败：{e}")
         elif st.session_state["master_df"] is not None:
-            st.info(f"内置标准化总表已就绪：{len(st.session_state['master_df'])} 条暴露组标准品")
+            st.markdown(
+                f"<div class='ws-info-chip'>✅ <span>内置标准化总表已就绪：<b>{len(st.session_state['master_df'])}</b> 条暴露组标准品</span></div>",
+                unsafe_allow_html=True,
+            )
 
         msp_uploads = st.file_uploader(
             "（可选）上传本地 `.msp` 参考谱库（如 HMDB.msp / MassBank.msp）",
@@ -1579,87 +1668,109 @@ def render_top_toolbar() -> None:
     n_conf = sum(1 for i in range(n_total) if st.session_state["curations"][i]["status"] == "confirmed") if ready else 0
     n_new = sum(1 for t in targets if not t.master_matched) if ready else 0
 
-    cols = st.columns([1.85, 0.95, 0.95, 0.90, 1.05, 0.25, 0.42, 0.42, 1.25, 0.72, 0.68])
+    with st.container(border=True):
+        if not ready:
+            # Clean, uncluttered Welcome toolbar (no greyed-out review buttons!)
+            c0, c1, c2, c3 = st.columns([4.6, 1.35, 1.35, 1.45], vertical_alignment="center")
+            with c0:
+                st.markdown(
+                    "<div class='ws-brand'>🧪 岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.1</span> "
+                    "<span class='ws-pill ws-pill-slate'>等待导入数据</span></div>",
+                    unsafe_allow_html=True,
+                )
+            with c1:
+                with st.popover("⚙️ 除杂与公库参数", use_container_width=True):
+                    _render_settings_popover_body()
+            with c2:
+                if st.button("📚 总表与 MOL 管理", use_container_width=True, key="tb_wel_export"):
+                    open_export_dialog()
+            with c3:
+                st.link_button("🔗 打开 mzCloud", "https://www.mzcloud.org/", use_container_width=True)
+            return
 
-    with cols[0]:
-        badge_html = (
-            f"<span class='ws-pill ws-pill-green'>✅ {n_conf}/{n_total}</span>"
-            if ready
-            else "<span class='ws-pill ws-pill-slate'>待导入</span>"
-        )
-        new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
-        st.markdown(f"<div class='ws-brand'>🧪 HRAM 建库 v2.0 {badge_html}{new_badge}</div>", unsafe_allow_html=True)
+        # Active Workstation Toolbar (8 well-proportioned columns, vertically centered, clear of Cloud header)
+        cols = st.columns([1.85, 0.95, 0.95, 0.90, 1.00, 0.35, 0.44, 0.44, 1.28, 0.72, 0.68], vertical_alignment="center")
 
-    with cols[1]:
-        if st.button("📂 导入/联网", use_container_width=True, key="tb_import"):
-            open_import_dialog()
+        with cols[0]:
+            new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
+            st.markdown(
+                f"<div class='ws-brand'>🧪 HRAM v2.1 <span class='ws-pill ws-pill-green'>✅ {n_conf}/{n_total}</span>{new_badge}</div>",
+                unsafe_allow_html=True,
+            )
 
-    with cols[2]:
-        with st.popover("⚙️ 除杂参数", use_container_width=True):
-            st.markdown("**🧹 岛津 SOP 四层除杂规则**")
-            st.slider("SOP 响应主阈值 (%)", 0.5, 20.0, step=0.5, key="cfg_main_rel_pct", help="SOP 4.2 默认 5%")
-            st.slider("公库/MRM 捞回下限 (%)", 0.0, 5.0, step=0.1, key="cfg_rescue_rel_pct", help="命中公库/MRM 低峰优先保留")
-            pc1, pc2 = st.columns(2)
-            with pc1:
-                st.number_input("少峰保底数", 1, 15, step=1, key="cfg_min_peaks_floor")
-                st.number_input("容差 (ppm)", 2.0, 50.0, step=1.0, key="cfg_ppm_tol")
-            with pc2:
-                st.number_input("底噪 (counts)", 0, 5000, step=50, key="cfg_min_abs_int")
-                st.number_input("最小容差 (Da)", 0.001, 0.050, step=0.001, format="%.3f", key="cfg_min_da_tol")
-            st.checkbox("保护残留母离子 (SOP 4.2)", key="cfg_protect_prec")
-            st.checkbox("自动剔除无合法子式高响应杂峰", key="cfg_auto_drop_unassigned")
-            st.checkbox("默认替换为理论精确 m/z", key="cfg_replace_theo")
-            st.divider()
-            st.markdown("**🌐 公库检索源**")
-            st.checkbox("启用 MassBank Europe", key="opt_use_massbank")
-            st.checkbox("启用 MoNA REST API", key="opt_use_mona")
-            st.checkbox("MassBank 命中后跳过 MoNA（提速 5 倍）", key="opt_skip_mona_on_mb")
-            st.checkbox("自动用 PubChem 补全 CAS/SMILES", key="opt_auto_pubchem")
+        with cols[1]:
+            if st.button("📂 导入/联网", use_container_width=True, key="tb_import"):
+                open_import_dialog()
 
-    with cols[3]:
-        if st.button("📊 质控总览", disabled=not ready, use_container_width=True, key="tb_overview"):
-            open_overview_dialog()
+        with cols[2]:
+            with st.popover("⚙️ 除杂参数", use_container_width=True):
+                _render_settings_popover_body()
 
-    with cols[4]:
-        if st.button("📦 导出与总表", use_container_width=True, key="tb_export"):
-            open_export_dialog()
+        with cols[3]:
+            if st.button("📊 质控总览", use_container_width=True, key="tb_overview"):
+                open_overview_dialog()
 
-    # Pinned right-hand curation action bar (fixed pixel coordinates across every compound!)
-    filtered = get_filtered_indices() if ready else []
-    cur_idx = st.session_state["active_target_idx"] if ready else 0
-    if ready and filtered and cur_idx not in filtered:
-        cur_idx = filtered[0]
-        st.session_state["active_target_idx"] = cur_idx
-    cur_pos = filtered.index(cur_idx) if (ready and filtered and cur_idx in filtered) else 0
+        with cols[4]:
+            if st.button("📦 导出与总表", use_container_width=True, key="tb_export"):
+                open_export_dialog()
 
-    with cols[6]:
-        if st.button("◀", disabled=(not ready or len(filtered) <= 1), use_container_width=True, help="上一个化合物", key="tb_prev"):
-            st.session_state["active_target_idx"] = filtered[(cur_pos - 1) % len(filtered)]
-            st.session_state["queue_table_ver"] += 1
-            st.rerun()
-    with cols[7]:
-        if st.button("▶", disabled=(not ready or len(filtered) <= 1), use_container_width=True, help="下一个化合物", key="tb_next"):
-            st.session_state["active_target_idx"] = filtered[(cur_pos + 1) % len(filtered)]
-            st.session_state["queue_table_ver"] += 1
-            st.rerun()
-    with cols[8]:
-        if st.button("✅ 确认并下一个", type="primary", disabled=not ready, use_container_width=True, key="tb_confirm_next"):
-            st.session_state["curations"][cur_idx]["status"] = "confirmed"
-            jump_to_next_pending(cur_idx)
-            st.rerun()
-    with cols[9]:
-        if st.button("🚫 跳过", disabled=not ready, use_container_width=True, key="tb_skip"):
-            st.session_state["curations"][cur_idx]["status"] = "skipped"
-            jump_to_next_pending(cur_idx)
-            st.rerun()
-    with cols[10]:
-        if st.button("↩️ 重置", disabled=not ready, use_container_width=True, help="重置本化合物手动微调与状态", key="tb_reset"):
-            cur = st.session_state["curations"][cur_idx]
-            cur["status"] = "pending"
-            cur["manual_keep_map"] = {}
-            cur["scan_overrides"] = {}
-            st.session_state["queue_table_ver"] += 1
-            st.rerun()
+        filtered = get_filtered_indices()
+        cur_idx = st.session_state["active_target_idx"]
+        if filtered and cur_idx not in filtered:
+            cur_idx = filtered[0]
+            st.session_state["active_target_idx"] = cur_idx
+        cur_pos = filtered.index(cur_idx) if (filtered and cur_idx in filtered) else 0
+
+        with cols[6]:
+            if st.button("◀", disabled=(len(filtered) <= 1), use_container_width=True, help="上一个化合物", key="tb_prev"):
+                st.session_state["active_target_idx"] = filtered[(cur_pos - 1) % len(filtered)]
+                st.session_state["queue_table_ver"] += 1
+                st.rerun()
+        with cols[7]:
+            if st.button("▶", disabled=(len(filtered) <= 1), use_container_width=True, help="下一个化合物", key="tb_next"):
+                st.session_state["active_target_idx"] = filtered[(cur_pos + 1) % len(filtered)]
+                st.session_state["queue_table_ver"] += 1
+                st.rerun()
+        with cols[8]:
+            if st.button("✅ 确认并下一个", type="primary", use_container_width=True, key="tb_confirm_next"):
+                st.session_state["curations"][cur_idx]["status"] = "confirmed"
+                jump_to_next_pending(cur_idx)
+                st.rerun()
+        with cols[9]:
+            if st.button("🚫 跳过", use_container_width=True, key="tb_skip"):
+                st.session_state["curations"][cur_idx]["status"] = "skipped"
+                jump_to_next_pending(cur_idx)
+                st.rerun()
+        with cols[10]:
+            if st.button("↩️ 重置", use_container_width=True, help="重置本化合物手动微调与状态", key="tb_reset"):
+                cur = st.session_state["curations"][cur_idx]
+                cur["status"] = "pending"
+                cur["manual_keep_map"] = {}
+                cur["scan_overrides"] = {}
+                st.session_state["queue_table_ver"] += 1
+                st.rerun()
+
+
+def _render_settings_popover_body() -> None:
+    st.markdown("**🧹 岛津 SOP 四层除杂规则**")
+    st.slider("SOP 响应主阈值 (%)", 0.5, 20.0, step=0.5, key="cfg_main_rel_pct", help="SOP 4.2 默认 5%")
+    st.slider("公库/MRM 捞回下限 (%)", 0.0, 5.0, step=0.1, key="cfg_rescue_rel_pct", help="命中公库/MRM 低峰优先保留")
+    pc1, pc2 = st.columns(2)
+    with pc1:
+        st.number_input("少峰保底数", 1, 15, step=1, key="cfg_min_peaks_floor")
+        st.number_input("容差 (ppm)", 2.0, 50.0, step=1.0, key="cfg_ppm_tol")
+    with pc2:
+        st.number_input("底噪 (counts)", 0, 5000, step=50, key="cfg_min_abs_int")
+        st.number_input("最小容差 (Da)", 0.001, 0.050, step=0.001, format="%.3f", key="cfg_min_da_tol")
+    st.checkbox("保护残留母离子 (SOP 4.2)", key="cfg_protect_prec")
+    st.checkbox("自动剔除无合法子式高响应杂峰", key="cfg_auto_drop_unassigned")
+    st.checkbox("默认替换为理论精确 m/z", key="cfg_replace_theo")
+    st.divider()
+    st.markdown("**🌐 公库检索源**")
+    st.checkbox("启用 MassBank Europe", key="opt_use_massbank")
+    st.checkbox("启用 MoNA REST API", key="opt_use_mona")
+    st.checkbox("MassBank 命中后跳过 MoNA（提速 5 倍）", key="opt_skip_mona_on_mb")
+    st.checkbox("自动用 PubChem 补全 CAS/SMILES", key="opt_auto_pubchem")
 
 
 # ==============================================================================
@@ -1726,7 +1837,7 @@ def render_four_quadrant_workstation() -> None:
                         mrm_s = " MRM" if sp["mrm_hits"] else ""
                         return f"{star}P{pid} {sp['apex_rt']:.2f}m{db_s}{mrm_s}"
 
-                    pk_bar_l, pk_bar_r = st.columns([0.14, 0.86])
+                    pk_bar_l, pk_bar_r = st.columns([0.12, 0.88], vertical_alignment='center')
                     with pk_bar_l:
                         st.markdown("<div class='ws-panel-title'>候选峰</div>", unsafe_allow_html=True)
                     with pk_bar_r:
@@ -1743,7 +1854,7 @@ def render_four_quadrant_workstation() -> None:
                             st.rerun()
 
                 # Row 2: CE Pills + Inline Scan Micro-Stepper
-                r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns([0.46, 0.08, 0.28, 0.08, 0.10])
+                r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns([0.46, 0.08, 0.28, 0.08, 0.10], vertical_alignment='center')
                 with r2_c1:
                     new_ce = _segmented(
                         "碰撞能量",
@@ -1790,7 +1901,7 @@ def render_four_quadrant_workstation() -> None:
                     ref_rt=t.ref_rt,
                     rt_start=t.rt_start,
                     rt_end=t.rt_end,
-                    height=214,
+                    height=205,
                 )
                 st.plotly_chart(chrom_fig, use_container_width=True, config={"displayModeBar": False})
 
@@ -1806,7 +1917,7 @@ def render_four_quadrant_workstation() -> None:
 
         # ---- QUADRANT ④: Measured vs Public DB Mirror Plot ----
         with st.container(border=True):
-            mc1, mc2, mc3, mc4 = st.columns([0.60, 0.13, 0.13, 0.14])
+            mc1, mc2, mc3, mc4 = st.columns([0.60, 0.13, 0.13, 0.14], vertical_alignment='center')
             ranked_refs = rank_reference_spectra_for_ce(active_scan, ref_spectra, active_ce) if (active_scan and active_ce is not None) else []
             selected_sim = None
 
@@ -1888,7 +1999,7 @@ def render_four_quadrant_workstation() -> None:
                 mrm_q3_qual=t.mrm_q3_qual,
                 precursor_mz=t.theoretical_precursor_mz or t.method_precursor_mz,
                 ce=active_ce or 0.0,
-                height=316,
+                height=312,
             )
             st.plotly_chart(mirror_fig, use_container_width=True, config={"displayModeBar": "hover"})
 
@@ -1903,7 +2014,7 @@ def render_four_quadrant_workstation() -> None:
             n_multi = sum(1 for i in range(n_all) if len(st.session_state["candidates_by_target"].get(i, [])) > 1 or targets[i].is_isomer_group)
             n_conf = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "confirmed")
 
-            qf1, qf2 = st.columns([0.78, 0.22])
+            qf1, qf2 = st.columns([0.78, 0.22], vertical_alignment='center')
             with qf1:
                 new_fmode = _segmented(
                     "筛选",
@@ -1957,7 +2068,7 @@ def render_four_quadrant_workstation() -> None:
                     df_queue,
                     use_container_width=True,
                     hide_index=True,
-                    height=242,
+                    height=236,
                     on_select="rerun",
                     selection_mode="single-row",
                     column_config={
@@ -1980,7 +2091,7 @@ def render_four_quadrant_workstation() -> None:
         # ---- QUADRANT ③: Compact 6-Column Editable Fragment Table ----
         with st.container(border=True):
             kept_cnt = sum(1 for r in cleaned_rows if r.keep)
-            qh1, qh2, qh3 = st.columns([0.46, 0.27, 0.27])
+            qh1, qh2, qh3 = st.columns([0.46, 0.27, 0.27], vertical_alignment='center')
             with qh1:
                 st.markdown(
                     f"<div class='ws-panel-title'>碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)}峰</span></div>",
@@ -2044,7 +2155,7 @@ def render_four_quadrant_workstation() -> None:
                     df_peaks,
                     use_container_width=True,
                     hide_index=True,
-                    height=278,
+                    height=274,
                     disabled=[c for c in df_peaks.columns if c != "入库"],
                     column_config=col_cfg,
                     key=f"q3_editor_{t_idx}_{active_ce}_{active_scan.scan_num}_{local_theo_val}_{full_cols}",
@@ -2073,19 +2184,18 @@ def render_four_quadrant_workstation() -> None:
 # ==============================================================================
 def main() -> None:
     init_state()
-    inject_workstation_css()
+    workstation_mode = bool(st.session_state["data_ready"] and st.session_state["targets"])
+    inject_workstation_css(workstation_mode=workstation_mode)
     render_top_toolbar()
 
-    if not st.session_state["data_ready"] or not st.session_state["targets"]:
-        # Clean centered Onboarding / Quick-Import Canvas -> switches automatically to 4-quadrant workbench after parsing
+    if not workstation_mode:
+        # Balanced, centered Welcome & Quick-Import Canvas (avoids top-crowding & empty lower half)
         st.markdown(
             """
-            <div style="background:#FFFFFF;border:1px solid #DCE3EC;border-radius:8px;padding:14px 18px;margin-top:6px;">
-                <div style="font-size:1.05rem;font-weight:700;color:#1F4E78;margin-bottom:4px;">
-                    欢迎使用岛津 LC/Q-TOF 高分辨 MS/MS 自动建库工作台（v2.0 仿工作站单屏版）
-                </div>
-                <div style="font-size:0.84rem;color:#475569;">
-                    拖入同一混标的多 CE <code>.mzML / .mzML.gz</code> 与方法参数表，点击下方「解析数据并进入四宫格工作台」，即可在一屏内完成跨针定峰、公库镜像对比、SOP 除杂微调与岛津 CSV 导出。
+            <div class="ws-hero">
+                <div class="ws-hero-title">岛津 LC/Q-TOF 高分辨 MS/MS 自动建库工作台</div>
+                <div class="ws-hero-sub">
+                    上传同一混标的多碰撞能量（多 CE）<code>.mzML / .mzML.gz</code> 与 LabSolutions 方法表，一键完成跨针 RT 锚定、PubChem 元数据补全、MassBank/MoNA 镜像对比与岛津 SOP 四层除杂，解析后自动进入仿 LabSolutions Insight 单屏四宫格工作台。
                 </div>
             </div>
             """,
@@ -2093,6 +2203,35 @@ def main() -> None:
         )
         with st.container(border=True):
             render_import_panel(in_dialog=False)
+
+        # Crisp 4-step workflow guide cards filling the lower balanced area
+        st.markdown(
+            """
+            <div class="ws-step-grid">
+                <div class="ws-step-card">
+                    <span class="ws-step-num">STEP 1</span>
+                    <div class="ws-step-t">多 CE 批量流式解析</div>
+                    <div class="ws-step-d">支持一次拖入 CE10/20/35/45 多个 <code>.mzML.gz</code>，共享 1 份方法表，各 CE 独立建库不融合。</div>
+                </div>
+                <div class="ws-step-card">
+                    <span class="ws-step-num">STEP 2</span>
+                    <div class="ws-step-t">公库镜像对比定峰</div>
+                    <div class="ws-step-d">4 线程并发拉取 MassBank / MoNA 标准谱，余弦 + 谱熵打分自动区分多峰与同分异构体。</div>
+                </div>
+                <div class="ws-step-card">
+                    <span class="ws-step-num">STEP 3</span>
+                    <div class="ws-step-t">SOP 除杂 + 白名单捞回</div>
+                    <div class="ws-step-d">内置岛津 SOP 5% 响应阈值与子分子式验证，命中公库或原 MRM 子离子的弱峰自动优先捞回。</div>
+                </div>
+                <div class="ws-step-card">
+                    <span class="ws-step-num">STEP 4</span>
+                    <div class="ws-step-t">一键导出岛津库 CSV</div>
+                    <div class="ws-step-d">严格复刻 37 列固定表头与 10⁷ 归一化格式，自动关联固定 <code>.mol</code> 路径或打包 ZIP 导入工作站。</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
     else:
         render_four_quadrant_workstation()
 
