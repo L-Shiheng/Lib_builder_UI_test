@@ -1,4 +1,4 @@
-"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.5)."""
+"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.6)."""
 
 from __future__ import annotations
 
@@ -374,7 +374,7 @@ def build_mirror_plot_fig(
                 labels=rl_hit, top_sign=-1,
             )
         title_str = (
-            f"CE {ce:g} vs {ref_spectrum.source} ({ref_spectrum.accession}) · "
+            f"③ 镜像对比 · CE {ce:g} vs {ref_spectrum.source} ({ref_spectrum.accession}) · "
             f"Cos {cosine:.3f} / Ent {entropy:.3f}"
         )
         y_range = [-122, 124]
@@ -399,7 +399,7 @@ def build_mirror_plot_fig(
             y_range = [-112, 124]
         else:
             y_range = [-8, 124]
-        title_str = f"CE {ce:g} eV 实测 MS/MS 谱图"
+        title_str = f"③ 镜像对比 · CE {ce:g} eV 实测 MS/MS"
 
     fig.add_hline(y=0, line_color="#334155", line_width=1.1)
     if precursor_mz is not None:
