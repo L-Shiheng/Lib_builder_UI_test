@@ -1,5 +1,5 @@
 """
-Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v3.0
+Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v3.1
 Desktop-grade Single-Screen Four-Quadrant Workstation (Scheme B, tuned for 1920x1200 @ 125%).
 - Pure callback-driven state transitions (ZERO st.rerun() in the workstation -> mathematically impossible to enter rerun loops)
 - Pixel-locked 34px/36px unified button, popover, link_button, selectbox, and segmented_control alignment
@@ -19,10 +19,11 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from core.chemistry import calc_exact_mass, calc_precursor_mz
+from core.chemistry import calc_exact_mass, calc_precursor_mz, infer_adduct
 from core.method_master import (
     TargetEvent,
     align_method_with_master,
+    build_blank_master_template_xlsx,
     load_master_table,
     parse_method_file,
 )
@@ -37,14 +38,18 @@ from core.mzml_parser import (
 )
 from core.plotting import build_mirror_plot_fig, build_multice_chromatogram_fig
 from core.public_db import (
+    ChineseResolutionResult,
+    PubChemInfo,
     ReferenceSpectrum,
     build_mzcloud_url,
+    contains_chinese,
     fetch_mol_block,
     fetch_pubchem_metadata,
     fetch_reference_spectra_combined,
     load_bundled_msp_folder,
     make_safe_mol_filename,
     parse_msp_bytes,
+    resolve_chinese_compound_name,
 )
 from core.shimadzu_export import (
     ExportRecord,
@@ -53,15 +58,6 @@ from core.shimadzu_export import (
     build_shimadzu_csv_bytes,
     format_compound_name,
     normalize_windows_folder,
-)
-from core.vault import (
-    DEFAULT_PUBLIC_MOL_FOLDER,
-    build_blank_master_template_xlsx,
-    encode_master_df_to_secrets_toml,
-    get_admin_default_mol_folder,
-    has_admin_vault_configured,
-    load_private_master_from_secrets,
-    verify_admin_password,
 )
 from core.spectrum_cleaner import (
     CleanedPeakRow,
@@ -75,14 +71,14 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v3.0",
+    page_title="岛津高分辨 MS/MS 建库工作台 v3.1",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
-DEFAULT_MOL_FOLDER = DEFAULT_PUBLIC_MOL_FOLDER
+DEFAULT_MOL_FOLDER = r"D:\Shimadzu_Library\mol"
 
 
 # ==============================================================================
@@ -503,7 +499,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             color: #64748B;
             line-height: 1.4;
         }}
-        /* v3.0 Stepper indicator & collapsible 28px guidance banner */
+        /* v3.1 Stepper indicator & collapsible 28px guidance banner */
         .ws-step-chip {{
             display: inline-flex;
             align-items: center;
@@ -663,6 +659,35 @@ def cached_pubchem(en_name: str, expected_mass: Optional[float], force_refresh: 
     return pc
 
 
+def cached_cn_resolve(
+    raw_name: str,
+    cn_name: str,
+    method_precursor_mz: Optional[float],
+    polarity: str,
+    force_refresh: bool = False,
+) -> ChineseResolutionResult:
+    """Resolve Chinese compound name -> verified English name + PubChemInfo; cache verified hits only."""
+    cache = st.session_state.setdefault("cn_resolve_ok_cache", {})
+    key = (
+        str(raw_name or "").strip().lower(),
+        str(cn_name or "").strip().lower(),
+        round(method_precursor_mz, 4) if method_precursor_mz is not None else None,
+        polarity,
+    )
+    if not force_refresh and key in cache:
+        return cache[key]
+    res = resolve_chinese_compound_name(
+        raw_name=raw_name,
+        cn_name=cn_name,
+        method_precursor_mz=method_precursor_mz,
+        polarity=polarity,
+        mass_tol_da=0.015,
+    )
+    if res.matched and res.pubchem is not None and not res.pubchem.transient_error:
+        cache[key] = res
+    return res
+
+
 def cached_public_ms2(
     inchikey: str,
     en_name: str,
@@ -722,11 +747,7 @@ def init_state() -> None:
         "editor_ver": 0,
         "last_status_toast": "",
         "show_guide_banner": True,
-        "admin_unlocked": False,
-        "master_source": "none",  # "none" | "uploaded" | "secrets"
-        "admin_auth_msg": "",
-        "admin_auth_ok": False,
-        "generated_secrets_toml": "",
+        "master_filename": "",
         "db_batch_summary": "",
         "db_batch_warn": "",
         "db_batch_diag": "",
@@ -738,6 +759,7 @@ def init_state() -> None:
         "inc_mol_zip_bytes": None,
         "inc_mol_msg": "",
         "pubchem_ok_cache": {},
+        "cn_resolve_ok_cache": {},
         "ms2_ok_cache": {},
         "cleaned_rows_cache": {},
         # Cleaning & Search Config
@@ -756,6 +778,7 @@ def init_state() -> None:
         "opt_use_mona": True,
         "opt_skip_mona_on_mb": True,
         "opt_auto_pubchem": True,
+        "opt_auto_cn_to_en": True,
         # Export Metadata Presets
         "exp_name_style": "en_cn_ce",
         "exp_ionization": "ESI",
@@ -776,7 +799,7 @@ def init_state() -> None:
         if k not in st.session_state:
             st.session_state[k] = v
 
-    # v3.0 Privacy Guarantee: Do NOT auto-load any private Master Table for unauthenticated sessions!
+    # v3.1 Clean Self-Service Mode: Users upload their own local Master Table per session (isolated in RAM).
     if "bundled_msp_loaded" not in st.session_state:
         b_sps, b_names = cached_bundled_msp(DATA_DIR)
         st.session_state["bundled_msp"] = b_sps
@@ -1002,6 +1025,84 @@ def run_alignment_and_peak_detection(
     st.session_state["data_ready"] = True
 
 
+def _apply_pubchem_and_recheck_mass(
+    t: TargetEvent,
+    pc: PubChemInfo,
+    en_name_override: str = "",
+    source_note: str = "",
+    master_df: Optional[pd.DataFrame] = None,
+) -> bool:
+    """
+    Apply PubChem metadata to TargetEvent and recalculate exact mass / adduct / mass_check_ok
+    so newly resolved compounds automatically clear the red '质量偏' warning once verified!
+    """
+    if en_name_override and not t.en_name:
+        t.en_name = en_name_override
+    elif pc.title and not t.en_name:
+        t.en_name = pc.title
+
+    if pc.cas and not t.cas:
+        t.cas = pc.cas
+    if pc.smiles and not t.smiles:
+        t.smiles = pc.smiles
+    if pc.inchi and not t.inchi:
+        t.inchi = pc.inchi
+    if pc.inchikey and not t.inchikey:
+        t.inchikey = pc.inchikey
+
+    if pc.formula and not t.formula:
+        t.formula = pc.formula
+        t.exact_mass = calc_exact_mass(pc.formula)
+
+    # Recalculate adduct & mass_check_ok whenever formula is known and previously unverified
+    if t.formula and (t.theoretical_precursor_mz is None or not t.mass_check_ok):
+        em = calc_exact_mass(t.formula)
+        if em is not None:
+            t.exact_mass = em
+        add_inf, theo_mz = infer_adduct(t.formula, t.method_precursor_mz, t.polarity, tol_da=0.015)
+        if theo_mz is not None:
+            err_mda = (t.method_precursor_mz - theo_mz) * 1000.0
+            if abs(err_mda) <= 15.0:
+                t.adduct = add_inf
+                t.theoretical_precursor_mz = theo_mz
+                t.mass_error_mda = err_mda
+                t.mass_check_ok = abs(err_mda) <= 10.0
+                if source_note:
+                    t.notes = f"{source_note} ({err_mda:+.1f} mDa)"
+                elif "待联网匹配" in (t.notes or "") or "未在标准品总表命中" in (t.notes or ""):
+                    t.notes = f"PubChem质量校验通过 ({err_mda:+.1f} mDa)"
+            elif em is not None and abs(t.method_precursor_mz - em) <= 0.015:
+                # Permanent cation/anion [M]+ / [M]-
+                err_perm = (t.method_precursor_mz - em) * 1000.0
+                t.adduct = "[M]+" if t.polarity == "+" else "[M]-"
+                t.theoretical_precursor_mz = em
+                t.mass_error_mda = err_perm
+                t.mass_check_ok = abs(err_perm) <= 10.0
+                if source_note:
+                    t.notes = f"{source_note} ({err_perm:+.1f} mDa)"
+            else:
+                t.theoretical_precursor_mz = theo_mz
+                t.mass_error_mda = err_mda
+                t.mass_check_ok = False
+
+    if master_df is not None and t.compound_id:
+        mask = master_df["化合物ID"] == t.compound_id
+        if mask.any():
+            if t.en_name and str(master_df.loc[mask, "英文名"].iloc[0]).strip() == "":
+                master_df.loc[mask, "英文名"] = t.en_name
+            if t.formula and str(master_df.loc[mask, "分子式"].iloc[0]).strip() == "":
+                master_df.loc[mask, "分子式"] = t.formula
+            if t.cas:
+                master_df.loc[mask, "CAS号"] = t.cas
+            if t.smiles:
+                master_df.loc[mask, "SMILES"] = t.smiles
+            if t.inchi:
+                master_df.loc[mask, "InChI"] = t.inchi
+            if t.inchikey:
+                master_df.loc[mask, "InChIKey"] = t.inchikey
+    return True
+
+
 def execute_batch_online_enrichment() -> Tuple[str, str, str]:
     targets: List[TargetEvent] = st.session_state["targets"]
     local_msp = st.session_state.get("local_msp", [])
@@ -1010,9 +1111,11 @@ def execute_batch_online_enrichment() -> Tuple[str, str, str]:
     use_mona = bool(st.session_state.get("opt_use_mona", True))
     skip_mona = bool(st.session_state.get("opt_skip_mona_on_mb", True))
     auto_pc = bool(st.session_state.get("opt_auto_pubchem", True))
+    auto_cn = bool(st.session_state.get("opt_auto_cn_to_en", True))
 
-    prog = st.progress(0.0, text="阶段 1/2：正在通过 PubChem 补全 CAS / SMILES / InChIKey...")
+    prog = st.progress(0.0, text="阶段 1/2：正在执行中文→英文自动匹配与 PubChem 元数据补全...")
     n_tot = max(len(targets), 1)
+    hit_cn_en = 0
     hit_pubchem = 0
     fail_pubchem_names: List[str] = []
     hit_ms2 = 0
@@ -1022,36 +1125,49 @@ def execute_batch_online_enrichment() -> Tuple[str, str, str]:
     all_diag: List[str] = []
 
     for idx, t in enumerate(targets):
-        prog.progress((idx + 0.5) / (n_tot * 2), text=f"[1/2 | {idx+1}/{n_tot}] PubChem 补全 {t.cn_name or t.raw_method_name}...")
-        query_name = t.en_name or t.cn_name
-        if auto_pc and query_name and (not t.cas or not t.inchikey or not t.smiles):
+        prog.progress((idx + 0.5) / (n_tot * 2), text=f"[1/2 | {idx+1}/{n_tot}] 匹配与补全 {t.cn_name or t.raw_method_name}...")
+
+        # Step 1A: Automatic Chinese -> English chemical resolution with Q-TOF exact-mass hard lock
+        if auto_cn and not t.en_name and contains_chinese(t.cn_name or t.raw_method_name):
+            cn_res = cached_cn_resolve(t.raw_method_name, t.cn_name, t.method_precursor_mz, t.polarity)
+            if cn_res.matched and cn_res.pubchem is not None:
+                hit_cn_en += 1
+                hit_pubchem += 1
+                _apply_pubchem_and_recheck_mass(
+                    t,
+                    cn_res.pubchem,
+                    en_name_override=cn_res.en_name,
+                    source_note=f"中文自动匹配({cn_res.source})",
+                    master_df=master_df,
+                )
+                if not t.cas:
+                    fail_pubchem_names.append(f"{t.cn_name or t.en_name}(无CAS)")
+                continue
+            else:
+                t.notes = cn_res.status_msg
+                fail_pubchem_names.append(f"{t.cn_name or t.raw_method_name}(中文未匹配)")
+                continue
+
+        # Step 1B: Standard PubChem lookup by English name (or CAS if provided)
+        query_name = t.en_name or t.cas
+        if auto_pc and query_name and (not t.cas or not t.inchikey or not t.smiles or not t.formula):
             pc = cached_pubchem(query_name, t.exact_mass)
             if pc.cid is not None:
                 if pc.mass_verified or t.exact_mass is None:
+                    # Extra exact-mass guard if exact_mass was unknown (e.g. English method name without master table)
+                    if t.exact_mass is None and pc.formula:
+                        _, theo_try = infer_adduct(pc.formula, t.method_precursor_mz, t.polarity, tol_da=0.015)
+                        em_try = calc_exact_mass(pc.formula)
+                        mass_ok_try = (
+                            (theo_try is not None and abs(t.method_precursor_mz - theo_try) <= 0.015)
+                            or (em_try is not None and abs(t.method_precursor_mz - em_try) <= 0.015)
+                        )
+                        if not mass_ok_try:
+                            t.notes = f"PubChem({query_name})质量偏差过大，已拦截"
+                            fail_pubchem_names.append(f"{t.cn_name or query_name}(质量未过)")
+                            continue
                     hit_pubchem += 1
-                    if pc.cas and not t.cas:
-                        t.cas = pc.cas
-                    if pc.smiles and not t.smiles:
-                        t.smiles = pc.smiles
-                    if pc.inchi and not t.inchi:
-                        t.inchi = pc.inchi
-                    if pc.inchikey and not t.inchikey:
-                        t.inchikey = pc.inchikey
-                    if not t.formula and pc.formula:
-                        t.formula = pc.formula
-                        t.exact_mass = calc_exact_mass(pc.formula)
-                        t.theoretical_precursor_mz = calc_precursor_mz(pc.formula, t.adduct)
-                    if master_df is not None and t.compound_id:
-                        mask = master_df["化合物ID"] == t.compound_id
-                        if mask.any():
-                            if t.cas:
-                                master_df.loc[mask, "CAS号"] = t.cas
-                            if t.smiles:
-                                master_df.loc[mask, "SMILES"] = t.smiles
-                            if t.inchi:
-                                master_df.loc[mask, "InChI"] = t.inchi
-                            if t.inchikey:
-                                master_df.loc[mask, "InChIKey"] = t.inchikey
+                    _apply_pubchem_and_recheck_mass(t, pc, master_df=master_df)
                     if not t.cas:
                         fail_pubchem_names.append(f"{t.cn_name or t.en_name}(无CAS)")
                 else:
@@ -1065,6 +1181,8 @@ def execute_batch_online_enrichment() -> Tuple[str, str, str]:
 
     def _fetch_one_ms2(idx_t: int):
         t_obj = targets[idx_t]
+        if not t_obj.inchikey and not t_obj.en_name:
+            return idx_t, [], [], None
         cache_k = (
             str(t_obj.inchikey or "").strip().upper(),
             str(t_obj.en_name or "").strip().lower(),
@@ -1094,7 +1212,7 @@ def execute_batch_online_enrichment() -> Tuple[str, str, str]:
         futs = [pool.submit(_fetch_one_ms2, i) for i in range(len(targets))]
         for fut in as_completed(futs):
             idx_r, sps_r, d_r, ck_r = fut.result()
-            if sps_r:
+            if sps_r and ck_r is not None:
                 ms2_cache[ck_r] = sps_r
             online_results_map[idx_r] = sps_r
             if d_r:
@@ -1164,12 +1282,13 @@ def execute_batch_online_enrichment() -> Tuple[str, str, str]:
     prog.empty()
     st.session_state["cleaned_rows_cache"] = {}
     st.session_state["editor_ver"] += 1
+    cn_part = f"中文自动匹配 {hit_cn_en} 条，" if hit_cn_en > 0 else ""
     summary = (
-        f"联网完成：PubChem 补全 {hit_pubchem} 条，公库 MS/MS 命中 {hit_ms2}/{len(targets)} 条"
+        f"联网完成：{cn_part}PubChem 补全 {hit_pubchem} 条，公库 MS/MS 命中 {hit_ms2}/{len(targets)} 条"
         f"（MassBank {hit_mb} / MoNA {hit_mona} / 本地MSP {hit_local}）"
     )
     warn = (
-        f"未补全 CAS（{len(fail_pubchem_names)}条，可重试）：" + "、".join(fail_pubchem_names[:8])
+        f"未完整补全（{len(fail_pubchem_names)}条，可在「① 导入」补填英文名或重试）：" + "、".join(fail_pubchem_names[:8])
         if fail_pubchem_names
         else ""
     )
@@ -1298,84 +1417,6 @@ def _cb_hide_guide() -> None:
     st.session_state["show_guide_banner"] = False
 
 
-def _cb_unlock_admin(pwd_key: str) -> None:
-    pwd = str(st.session_state.get(pwd_key, "") or "")
-    ok, msg = verify_admin_password(pwd)
-    # Clear password box immediately after checking
-    st.session_state[pwd_key] = ""
-    if not ok:
-        st.session_state["admin_auth_ok"] = False
-        st.session_state["admin_auth_msg"] = msg
-        return
-    df_priv, load_msg = load_private_master_from_secrets()
-    if df_priv is None:
-        st.session_state["admin_auth_ok"] = False
-        st.session_state["admin_auth_msg"] = load_msg
-        return
-    st.session_state["admin_unlocked"] = True
-    st.session_state["master_df"] = df_priv
-    st.session_state["master_source"] = "secrets"
-    st.session_state["mol_folder_path"] = get_admin_default_mol_folder()
-    st.session_state["admin_auth_ok"] = True
-    st.session_state["admin_auth_msg"] = load_msg
-    st.session_state["last_status_toast"] = f"🔓 {load_msg}"
-
-
-def _cb_lock_admin() -> None:
-    st.session_state["admin_unlocked"] = False
-    st.session_state["admin_auth_ok"] = False
-    st.session_state["admin_auth_msg"] = ""
-    st.session_state["generated_secrets_toml"] = ""
-    st.session_state["master_mol_zip_bytes"] = None
-    st.session_state["master_mol_msg"] = ""
-    if st.session_state.get("master_source") == "secrets":
-        st.session_state["master_df"] = None
-        st.session_state["master_source"] = "none"
-        st.session_state["mol_folder_path"] = DEFAULT_PUBLIC_MOL_FOLDER
-    st.session_state["last_status_toast"] = "🔒 已锁定并清除当前会话中的私有总表"
-
-
-def _render_admin_vault_controls(prefix: str, show_open_master_btn: bool = False) -> None:
-    """Reusable Admin Private Master Table unlock/lock UI (pure callback-driven, zero st.rerun())."""
-    if st.session_state.get("admin_unlocked"):
-        n_rows = len(st.session_state["master_df"]) if st.session_state.get("master_df") is not None else 0
-        st.success(f"🔓 管理员私有库已解锁（当前载入 {n_rows} 条标准品）")
-        if show_open_master_btn:
-            if st.button(":material/library_books: 打开总表 / MOL 维护", use_container_width=True, key=f"{prefix}_open_master"):
-                open_export_dialog()
-        st.button(
-            ":material/lock: 锁定并退出私有模式",
-            use_container_width=True,
-            key=f"{prefix}_lock_btn",
-            on_click=_cb_lock_admin,
-            help="立即清除当前会话内存中的私有总表并恢复通用访客模式",
-        )
-    else:
-        st.markdown("**🔐 管理员私有总表解锁**")
-        if not has_admin_vault_configured():
-            st.caption("后台尚未配置 `ADMIN_PASSWORD` 与 `MASTER_TABLE_CSV_GZ_B64`（请在 Streamlit Cloud → App settings → Secrets 中配置）。")
-        else:
-            st.caption("普通用户无需解锁，直接上传自己的总表或留空解析即可。管理员输入口令可一键载入后台加密存放的私有标准品总表。")
-        pwd_key = f"{prefix}_admin_pwd"
-        st.text_input(
-            "管理员口令",
-            type="password",
-            placeholder="请输入管理员口令...",
-            label_visibility="collapsed",
-            key=pwd_key,
-        )
-        st.button(
-            ":material/lock_open: 解锁并载入私有总表",
-            type="primary",
-            use_container_width=True,
-            key=f"{prefix}_unlock_btn",
-            on_click=_cb_unlock_admin,
-            args=(pwd_key,),
-        )
-        if st.session_state.get("admin_auth_msg") and not st.session_state.get("admin_auth_ok"):
-            st.error(st.session_state["admin_auth_msg"])
-
-
 def _cb_auto_confirm() -> None:
     n_ac = run_auto_confirm_high_confidence()
     st.session_state["last_status_toast"] = f"已自动确认 {n_ac} 条高置信度单峰条目"
@@ -1451,13 +1492,17 @@ def _cb_refresh_single_db(t_idx: int) -> None:
         return
     t = targets[t_idx]
     cands = st.session_state["candidates_by_target"].get(t_idx, [])
-    if t.en_name:
-        pc = cached_pubchem(t.en_name, t.exact_mass, force_refresh=True)
+    mdf = st.session_state.get("master_df")
+    if not t.en_name and bool(st.session_state.get("opt_auto_cn_to_en", True)) and contains_chinese(t.cn_name or t.raw_method_name):
+        cn_res = cached_cn_resolve(t.raw_method_name, t.cn_name, t.method_precursor_mz, t.polarity, force_refresh=True)
+        if cn_res.matched and cn_res.pubchem is not None:
+            _apply_pubchem_and_recheck_mass(
+                t, cn_res.pubchem, en_name_override=cn_res.en_name, source_note=f"中文自动匹配({cn_res.source})", master_df=mdf
+            )
+    elif t.en_name or t.cas:
+        pc = cached_pubchem(t.en_name or t.cas, t.exact_mass, force_refresh=True)
         if pc.cid and (pc.mass_verified or t.exact_mass is None):
-            t.cas = t.cas or pc.cas
-            t.smiles = t.smiles or pc.smiles
-            t.inchi = t.inchi or pc.inchi
-            t.inchikey = t.inchikey or pc.inchikey
+            _apply_pubchem_and_recheck_mass(t, pc, master_df=mdf)
     online_refs, _ = cached_public_ms2(
         t.inchikey,
         t.en_name,
@@ -1509,39 +1554,36 @@ def render_import_panel(in_dialog: bool = False) -> None:
         )
 
     with c2:
-        st.markdown("**② 标准品总表与本地参考谱（可选）**")
+        st.markdown("**② 本地标准品总表与参考谱（可选）**")
         master_upload = st.file_uploader(
-            "上传您的标准品总表（支持 `.xlsx` / `.csv`；留空亦可直接解析并在工作台联网补全）",
+            "上传您的本地标准品总表（`.xlsx` / `.csv`，兼容中英文表头与 GBK/UTF-8；留空自动中文→英文匹配）",
             type=["xlsx", "xls", "csv"],
             key="dlg_master_up" if in_dialog else "wel_master_up",
-            help="您上传的总表仅保存在当前浏览器临时会话内存中，关闭页面即销毁，不会与其他用户共享。",
+            help="您上传的总表仅存在当前浏览器临时会话内存中，关闭页面即自动销毁，不会保存在服务器或与他人共享。",
         )
         if master_upload is not None:
             try:
                 st.session_state["master_df"] = load_master_table(master_upload)
-                st.session_state["master_source"] = "uploaded"
-                st.success(f"已加载您上传的总表：{len(st.session_state['master_df'])} 条（仅当前会话有效）")
+                st.session_state["master_filename"] = master_upload.name
+                st.markdown(
+                    f"<div class='ws-info-chip' style='background:#ECFDF5;border-color:#A7F3D0;color:#065F46;'>✅ <span>已载入本地总表（{master_upload.name}）：<b>{len(st.session_state['master_df'])}</b> 条（仅当前会话有效）</span></div>",
+                    unsafe_allow_html=True,
+                )
             except Exception as e:
                 st.error(f"总表解析失败：{e}")
         elif st.session_state.get("master_df") is not None:
-            src_tag = st.session_state.get("master_source", "uploaded")
-            if src_tag == "secrets":
-                st.markdown(
-                    f"<div class='ws-info-chip' style='background:#ECFDF5;border-color:#A7F3D0;color:#065F46;'>🔓 <span>已载入管理员私有总表：<b>{len(st.session_state['master_df'])}</b> 条标准品（仅当前会话可见）</span></div>",
-                    unsafe_allow_html=True,
-                )
-            else:
-                st.markdown(
-                    f"<div class='ws-info-chip'>✅ <span>已加载个人标准品总表：<b>{len(st.session_state['master_df'])}</b> 条（仅当前会话有效）</span></div>",
-                    unsafe_allow_html=True,
-                )
+            mfn = st.session_state.get("master_filename") or "当前会话总表"
+            st.markdown(
+                f"<div class='ws-info-chip' style='background:#ECFDF5;border-color:#A7F3D0;color:#065F46;'>✅ <span>已载入本地总表（{mfn}）：<b>{len(st.session_state['master_df'])}</b> 条（仅当前会话有效）</span></div>",
+                unsafe_allow_html=True,
+            )
         else:
             st.markdown(
-                "<div class='ws-info-chip' style='background:#F8FAFC;border-color:#E2E8F0;color:#475569;'>🛡️ <span>通用模式：未载入私有总表（可上传自己的总表，或留空直接解析）</span></div>",
+                "<div class='ws-info-chip' style='background:#F8FAFC;border-color:#E2E8F0;color:#475569;'>🌐 <span>未上传总表：解析时将自动按中文名匹配英文名并通过 Q-TOF 精确质量核验</span></div>",
                 unsafe_allow_html=True,
             )
             st.download_button(
-                ":material/description: 下载标准总表空白模板 (.xlsx，含 2 条公开示例)",
+                ":material/description: 下载标准总表空白模板 (.xlsx，含 2 条示例)",
                 data=cached_blank_template_xlsx(),
                 file_name="标准品总表模板_MasterTemplate.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1565,7 +1607,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
             st.info("已自动加载仓库内置 MSP：" + "、".join(st.session_state["bundled_msp_names"]))
 
     auto_enrich_after_parse = st.checkbox(
-        "解析完成后自动联网补全（PubChem CAS/结构 + MassBank/MoNA 公库 MS/MS，推荐保持勾选）",
+        "解析完成后自动联网补全（中文→英文匹配 + PubChem CAS/结构 + MassBank/MoNA 公库 MS/MS，推荐保持勾选）",
         value=True,
         key="dlg_auto_enrich" if in_dialog else "wel_auto_enrich",
     )
@@ -1721,9 +1763,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
                 st.session_state["cleaned_rows_cache"] = {}
                 st.success("已保存！可点击上方「仅重新联网补全当前批次公库」拉取 CAS 与公库参考谱。")
 
-    if in_dialog:
-        with st.expander("🔐 管理员私有总表解锁 / 锁定", expanded=False):
-            _render_admin_vault_controls(prefix="dlg_imp", show_open_master_btn=False)
+
 
 
 # ==============================================================================
@@ -1816,7 +1856,7 @@ def open_export_dialog() -> None:
 
     with dt_export:
         if not st.session_state["data_ready"] or not st.session_state["targets"]:
-            st.info("尚未解析 mzML 数据。如需维护总表、下载空白模板或解锁管理员私有总表，请切换到右侧「📚 总表与 MOL 管理」标签。")
+            st.info("尚未解析 mzML 数据。如需下载标准空白模板、补全本地总表 CAS 或批量生成 .mol，请切换到右侧「📚 总表与 MOL 管理」标签。")
         else:
             ec1, ec2, ec3 = st.columns([1.3, 1.2, 1.1])
             with ec1:
@@ -1893,31 +1933,21 @@ def open_export_dialog() -> None:
                     fixed_n = 0
                     mdf_cur = st.session_state.get("master_df")
                     for pos_r, (_, tm) in enumerate(missing_cas_targets):
-                        q_n = tm.en_name or tm.cn_name
-                        prog_r.progress((pos_r + 0.3) / max(len(missing_cas_targets), 1), text=f"[{pos_r+1}/{len(missing_cas_targets)}] {q_n}...")
-                        if q_n:
-                            pc = cached_pubchem(q_n, tm.exact_mass, force_refresh=True)
-                            if pc.cid is not None and (pc.mass_verified or tm.exact_mass is None):
-                                if pc.cas:
-                                    tm.cas = pc.cas
+                        q_disp = tm.en_name or tm.cn_name or tm.raw_method_name
+                        prog_r.progress((pos_r + 0.3) / max(len(missing_cas_targets), 1), text=f"[{pos_r+1}/{len(missing_cas_targets)}] {q_disp}...")
+                        if not tm.en_name and contains_chinese(tm.cn_name or tm.raw_method_name):
+                            cn_r = cached_cn_resolve(tm.raw_method_name, tm.cn_name, tm.method_precursor_mz, tm.polarity, force_refresh=True)
+                            if cn_r.matched and cn_r.pubchem is not None:
+                                _apply_pubchem_and_recheck_mass(tm, cn_r.pubchem, en_name_override=cn_r.en_name, source_note=f"中文自动匹配({cn_r.source})", master_df=mdf_cur)
+                                if tm.cas:
                                     fixed_n += 1
-                                if pc.smiles and not tm.smiles:
-                                    tm.smiles = pc.smiles
-                                if pc.inchi and not tm.inchi:
-                                    tm.inchi = pc.inchi
-                                if pc.inchikey and not tm.inchikey:
-                                    tm.inchikey = pc.inchikey
-                                if mdf_cur is not None and tm.compound_id:
-                                    msk = mdf_cur["化合物ID"] == tm.compound_id
-                                    if msk.any():
-                                        if tm.cas:
-                                            mdf_cur.loc[msk, "CAS号"] = tm.cas
-                                        if tm.smiles:
-                                            mdf_cur.loc[msk, "SMILES"] = tm.smiles
-                                        if tm.inchi:
-                                            mdf_cur.loc[msk, "InChI"] = tm.inchi
-                                        if tm.inchikey:
-                                            mdf_cur.loc[msk, "InChIKey"] = tm.inchikey
+                                continue
+                        if tm.en_name:
+                            pc = cached_pubchem(tm.en_name, tm.exact_mass, force_refresh=True)
+                            if pc.cid is not None and (pc.mass_verified or tm.exact_mass is None):
+                                _apply_pubchem_and_recheck_mass(tm, pc, master_df=mdf_cur)
+                                if tm.cas:
+                                    fixed_n += 1
                     prog_r.empty()
                     st.success(f"补全完成：成功补齐 {fixed_n}/{len(missing_cas_targets)} 条 CAS（下方 CSV 已同步更新）。")
 
@@ -1967,7 +1997,7 @@ def open_export_dialog() -> None:
                                     "CAS号", "SMILES", "InChI", "InChIKey", "结构式文件名",
                                 ]
                             )
-                            st.session_state["master_source"] = "uploaded"
+                            st.session_state["master_filename"] = "新建个人总表.xlsx"
                         if mdf is not None:
                             existing_ids = [int(m.group(1)) for s in mdf["化合物ID"].astype(str) for m in [re.search(r"(\d+)$", s)] if m]
                             next_num = (max(existing_ids) + 1) if existing_ids else (len(mdf) + 1)
@@ -2006,7 +2036,7 @@ def open_export_dialog() -> None:
                                 appended_rows.append(nr)
                             if appended_rows:
                                 st.session_state["master_df"] = pd.concat([mdf, pd.DataFrame(appended_rows)], ignore_index=True)
-                                st.success(f"已写入 {len(appended_rows)} 条至总表，请到右侧「📚 总表与 MOL 管理」下载保存或生成最新 Secrets 密文！")
+                                st.success(f"已写入 {len(appended_rows)} 条至当前会话总表，请到右侧「📚 总表与 MOL 管理」下载最新版 Excel 保存到本地！")
 
             export_records: List[ExportRecord] = []
             mol_files_for_zip: Dict[str, str] = {}
@@ -2179,23 +2209,21 @@ def open_export_dialog() -> None:
 
     with dt_master:
         master_df = st.session_state.get("master_df")
-        master_src = st.session_state.get("master_source", "none")
 
         if master_df is None:
             st.info(
-                "当前为**通用模式**（未加载标准品总表）。普通用户可下载下方标准空白模板整理自己的化合物清单并在「① 导入」中上传；"
-                "所有上传文件仅在当前会话临时生效，彼此隔离。"
+                "尚未上传本地标准品总表。您可以：\n"
+                "1. 下载下方标准空白模板，在本地整理好自己的化合物清单后于「① 导入」中上传；\n"
+                "2. 或直接上传含中文名的方法表与 mzML，由程序自动完成「中文→英文匹配 + 精确质量核验」后，在左侧导出页一键生成个人总表下载保存。"
             )
             st.download_button(
-                ":material/description: 下载标准总表空白模板 (.xlsx，含 2 条公开示例)",
+                ":material/description: 下载标准总表空白模板 (.xlsx，含 2 条示例)",
                 data=cached_blank_template_xlsx(),
                 file_name="标准品总表模板_MasterTemplate.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
                 key="dlg_exp_dl_tpl",
             )
-            st.divider()
-            _render_admin_vault_controls(prefix="dlg_exp", show_open_master_btn=False)
         else:
             if "结构式文件名" not in master_df.columns:
                 master_df["结构式文件名"] = ""
@@ -2208,28 +2236,55 @@ def open_export_dialog() -> None:
                         style="en_only",
                     )
 
+            missing_en = int((master_df["英文名"].astype(str).str.strip() == "").sum())
             missing_cas = int((master_df["CAS号"].astype(str).str.strip() == "").sum())
             missing_ik = int((master_df["InChIKey"].astype(str).str.strip() == "").sum())
             init_folder = st.session_state.get("mol_folder_path", DEFAULT_MOL_FOLDER)
-            src_label = "🔓 管理员私有总表（来自 Secrets）" if master_src == "secrets" else "📄 当前会话上传的个人总表"
+            mfn = st.session_state.get("master_filename") or "当前会话总表"
             st.info(
-                f"{src_label} | 共 **{len(master_df)}** 条 | 缺失 CAS：{missing_cas} 条 | 缺失 InChIKey：{missing_ik} 条 | "
+                f"📄 本地总表（{mfn}）| 共 **{len(master_df)}** 条 | 缺英文名：{missing_en} | 缺 CAS：{missing_cas} | 缺 InChIKey：{missing_ik} | "
                 f"固定 MOL 目录：`{normalize_windows_folder(init_folder)}`"
             )
 
             mc1, mc2, mc3 = st.columns(3, vertical_alignment="center")
             with mc1:
-                if st.button(":material/search: ① 批量补全 CAS / SMILES", use_container_width=True, key="dlg_fill_master"):
-                    prog = st.progress(0.0, text="正在通过 PubChem 批量补全总表...")
+                if st.button(":material/search: ① 批量补全英文名 / CAS / SMILES", use_container_width=True, key="dlg_fill_master"):
+                    prog = st.progress(0.0, text="正在通过中文解析与 PubChem 批量补全总表...")
                     ok_cnt = 0
                     for idx_m, row_m in master_df.iterrows():
                         en = str(row_m.get("英文名", "")).strip()
+                        cn = str(row_m.get("标准中文名", "")).strip()
+                        raw = str(row_m.get("原始方法表名称", "")).strip()
                         has_cas = bool(str(row_m.get("CAS号", "")).strip())
                         has_ik = bool(str(row_m.get("InChIKey", "")).strip())
-                        if en and (not has_cas or not has_ik):
-                            em_val = float(row_m["理论单同位素分子量"]) if pd.notna(row_m.get("理论单同位素分子量")) else None
+                        em_val = float(row_m["理论单同位素分子量"]) if pd.notna(row_m.get("理论单同位素分子量")) else None
+                        pmz_val = float(row_m["理论前体_m/z"]) if pd.notna(row_m.get("理论前体_m/z")) else None
+                        pol_val = str(row_m.get("极性", "+") or "+").strip()
+
+                        if not en and contains_chinese(cn or raw):
+                            cn_r = cached_cn_resolve(raw, cn, pmz_val, pol_val)
+                            if cn_r.matched and cn_r.pubchem is not None:
+                                pc = cn_r.pubchem
+                                en = cn_r.en_name or pc.title
+                                master_df.at[idx_m, "英文名"] = en
+                                if pc.formula and not str(row_m.get("分子式", "")).strip():
+                                    master_df.at[idx_m, "分子式"] = pc.formula
+                                    em_new = calc_exact_mass(pc.formula)
+                                    if em_new is not None:
+                                        master_df.at[idx_m, "理论单同位素分子量"] = round(em_new, 6)
+                                if pc.cas and not has_cas:
+                                    master_df.at[idx_m, "CAS号"] = pc.cas
+                                if pc.smiles:
+                                    master_df.at[idx_m, "SMILES"] = pc.smiles
+                                if pc.inchi:
+                                    master_df.at[idx_m, "InChI"] = pc.inchi
+                                if pc.inchikey:
+                                    master_df.at[idx_m, "InChIKey"] = pc.inchikey
+                                master_df.at[idx_m, "结构式文件名"] = make_safe_mol_filename(en, pc.cas, str(row_m.get("化合物ID", "")), style="en_only")
+                                ok_cnt += 1
+                        elif en and (not has_cas or not has_ik):
                             pc = cached_pubchem(en, em_val)
-                            if pc.cid and pc.mass_verified:
+                            if pc.cid and (pc.mass_verified or em_val is None):
                                 ok_cnt += 1
                                 if pc.cas and not has_cas:
                                     master_df.at[idx_m, "CAS号"] = pc.cas
@@ -2239,11 +2294,10 @@ def open_export_dialog() -> None:
                                     master_df.at[idx_m, "InChI"] = pc.inchi
                                 if pc.inchikey:
                                     master_df.at[idx_m, "InChIKey"] = pc.inchikey
-                        prog.progress((idx_m + 1) / len(master_df), text=f"[{idx_m+1}/{len(master_df)}] {en}")
+                        prog.progress((idx_m + 1) / max(len(master_df), 1), text=f"[{idx_m+1}/{len(master_df)}] {en or cn or raw}")
                     prog.empty()
                     st.session_state["master_df"] = master_df
-                    st.session_state["generated_secrets_toml"] = ""
-                    st.success(f"总表补全完成！本次补齐 {ok_cnt} 条，请点击右侧下载保存或展开下方生成最新 Secrets 密文。")
+                    st.success(f"总表补全完成！本次补齐 {ok_cnt} 条，请点击右侧「③ 下载最新版总表」保存到本地电脑。")
             with mc2:
                 if st.button(f":material/science: ② 生成全套 {len(master_df)} 种 .mol", use_container_width=True, key="dlg_gen_all_mol"):
                     prog = st.progress(0.0, text="正在生成全套 .mol 二维结构式...")
@@ -2258,7 +2312,7 @@ def open_export_dialog() -> None:
                         cid_v = str(row_m.get("化合物ID", "")).strip()
                         raw_v = str(row_m.get("原始方法表名称", "")).strip()
                         mol_fn = str(row_m.get("结构式文件名", "")).strip() or make_safe_mol_filename(en, cas_v, cid_v, style="en_only")
-                        prog.progress((idx_m + 0.3) / len(master_df), text=f"[{idx_m+1}/{len(master_df)}] {mol_fn}")
+                        prog.progress((idx_m + 0.3) / max(len(master_df), 1), text=f"[{idx_m+1}/{len(master_df)}] {mol_fn}")
                         if mol_fn in all_mols:
                             continue
                         ckey = ik_v or en or cas_v or sm_v or raw_v
@@ -2304,36 +2358,6 @@ def open_export_dialog() -> None:
                     use_container_width=True,
                 )
 
-            # Admin-only Secrets sync helper (so updating Streamlit Secrets after enriching/adding compounds takes 1 click!)
-            if st.session_state.get("admin_unlocked"):
-                st.divider()
-                with st.expander("🔐 ④ 同步更新至 Streamlit Cloud Secrets（修改/追加总表后一键生成新密文）", expanded=False):
-                    sc1, sc2 = st.columns([1.4, 1.2], vertical_alignment="center")
-                    with sc1:
-                        if st.button(":material/key: 生成最新总表的 Secrets 密文片段", use_container_width=True, key="dlg_gen_secrets"):
-                            st.session_state["generated_secrets_toml"] = encode_master_df_to_secrets_toml(
-                                df=master_df,
-                                password_plain="保持你当前使用的口令不变",
-                                admin_mol_folder=init_folder,
-                            )
-                    with sc2:
-                        if st.session_state.get("generated_secrets_toml"):
-                            st.download_button(
-                                ":material/download: 下载 secrets_update.toml",
-                                data=st.session_state["generated_secrets_toml"].encode("utf-8"),
-                                file_name=f"secrets_update_{datetime.datetime.now().strftime('%Y%m%d')}.toml",
-                                mime="text/plain",
-                                use_container_width=True,
-                            )
-                    if st.session_state.get("generated_secrets_toml"):
-                        st.caption("请将下方 `MASTER_TABLE_CSV_GZ_B64` 整段粘贴覆盖 Streamlit Cloud → App settings → Secrets 中的对应字段（切勿上传至 GitHub）：")
-                        st.code(st.session_state["generated_secrets_toml"], language="toml")
-                st.button(
-                    ":material/lock: 锁定并退出管理员私有模式",
-                    key="dlg_exp_lock_btn",
-                    on_click=_cb_lock_admin,
-                )
-
 
 # ==============================================================================
 # Top Fixed Software Menu Bar (Pixel-locked height & uniform widths)
@@ -2355,6 +2379,11 @@ def _render_settings_popover_body() -> None:
     st.checkbox("启用 MoNA REST API", key="opt_use_mona")
     st.checkbox("MassBank 命中后跳过 MoNA（提速 5 倍）", key="opt_skip_mona_on_mb")
     st.checkbox("自动用 PubChem 补全 CAS/SMILES", key="opt_auto_pubchem")
+    st.checkbox(
+        "未命中总表时自动中文→英文匹配（精确质量核验）",
+        key="opt_auto_cn_to_en",
+        help="仅传中文方法表时，自动经维基/Wikidata/翻译解析英文名，并按实测前体 m/z（±15 mDa）防错核验。",
+    )
 
 
 def _render_guide_popover_body() -> None:
@@ -2389,7 +2418,7 @@ def render_top_toolbar() -> None:
             c0, c1, c2, c3, c4, c5 = st.columns([2.25, 1.15, 1.15, 1.15, 1.05, 1.15], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v3.0</span></div>",
+                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v3.1</span></div>",
                     unsafe_allow_html=True,
                 )
             with c1:
@@ -2402,9 +2431,8 @@ def render_top_toolbar() -> None:
                 with st.popover(":material/tune: 参数", use_container_width=True):
                     _render_settings_popover_body()
             with c5:
-                vault_lbl = ":material/lock_open: 私有库" if st.session_state.get("admin_unlocked") else ":material/lock: 私有库"
-                with st.popover(vault_lbl, use_container_width=True):
-                    _render_admin_vault_controls(prefix="tb_wel", show_open_master_btn=True)
+                if st.button(":material/library_books: 总表/模板", use_container_width=True, key="tb_wel_export", help="下载标准空白总表模板、补全已上传本地总表或批量生成 .mol"):
+                    open_export_dialog()
             return
 
         # Active Workstation Toolbar:
@@ -2416,9 +2444,8 @@ def render_top_toolbar() -> None:
         )
 
         with cols[0]:
-            priv_badge = " <span class='ws-pill ws-pill-green' title='管理员私有总表已解锁'>私有</span>" if st.session_state.get("admin_unlocked") else ""
             new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
-            st.markdown(f"<div class='ws-brand'>HRAM{priv_badge}{new_badge}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='ws-brand'>HRAM{new_badge}</div>", unsafe_allow_html=True)
 
         # Zone 1: 3-Step Main Workflow
         with cols[1]:
