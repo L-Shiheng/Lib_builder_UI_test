@@ -1,5 +1,5 @@
 """
-Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.6
+Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.7
 Desktop-grade Single-Screen Four-Quadrant Workstation (Scheme B, tuned for 1920x1200 @ 125%).
 - Pure callback-driven state transitions (ZERO st.rerun() in the workstation -> mathematically impossible to enter rerun loops)
 - Pixel-locked 34px/36px unified button, popover, link_button, selectbox, and segmented_control alignment
@@ -66,7 +66,7 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.6",
+    page_title="岛津高分辨 MS/MS 建库工作台 v2.7",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -160,25 +160,26 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
            FIX: Prevent Streamlit tooltip & popover wrappers from collapsing width!
            (Buttons with help=... get wrapped in stTooltipHoverTarget which shrinks to fit-content)
            ------------------------------------------------------------------ */
+        /* Safe full-width wrappers: NEVER override `display` on inner tooltip divs,
+           otherwise Streamlit BaseButtonTooltip's hidden clone becomes visible! */
         div[data-testid="stButton"],
         div[data-testid="stDownloadButton"],
         div[data-testid="stLinkButton"],
-        div[data-testid="stPopover"],
-        div[data-testid="stButton"] > div,
-        div[data-testid="stButton"] > div > div,
-        div[data-testid="stDownloadButton"] > div,
-        div[data-testid="stDownloadButton"] > div > div,
-        div[data-testid="stLinkButton"] > div,
-        div[data-testid="stLinkButton"] > div > div,
-        div[data-testid="stPopover"] > div,
-        div[data-testid="stPopover"] > div > div,
-        div[data-testid="stTooltipHoverTarget"] {{
+        div[data-testid="stPopover"] {{
             width: 100% !important;
-            flex: 1 1 100% !important;
             margin: 0 !important;
             padding: 0 !important;
-            display: flex !important;
-            align-items: center !important;
+        }}
+        div[data-testid="stButton"] [data-testid="stTooltipHoverTarget"],
+        div[data-testid="stDownloadButton"] [data-testid="stTooltipHoverTarget"],
+        div[data-testid="stLinkButton"] [data-testid="stTooltipHoverTarget"],
+        div[data-testid="stPopover"] [data-testid="stTooltipHoverTarget"],
+        div[data-testid="stButton"] > div:has([data-testid="stTooltipHoverTarget"]),
+        div[data-testid="stDownloadButton"] > div:has([data-testid="stTooltipHoverTarget"]),
+        div[data-testid="stLinkButton"] > div:has([data-testid="stTooltipHoverTarget"]),
+        div[data-testid="stPopover"] > div:has(button) {{
+            width: 100% !important;
+            margin: 0 !important;
         }}
 
         /* PIXEL-LOCKED unified height, border, typography across ALL buttons, popovers, links */
@@ -338,12 +339,13 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
         }}
         /* Override Streamlit BaseWeb checked checkbox fill from red (#FF4B4B) to Shimadzu Navy
            Note: In BaseWeb DOM, visual box <span> precedes <input type="checkbox">, so :has(input:checked) is required! */
-        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] > span:first-of-type {{
+        div[data-testid="stCheckbox"] [data-baseweb="checkbox"] > span:first-of-type {{
             border-color: #94A3B8 !important;
             border-radius: 4px !important;
         }}
-        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"]:has(input:checked) > span:first-of-type,
-        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] input:checked + span,
+        div[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > span:first-of-type,
+        div[data-testid="stCheckbox"] [data-baseweb="checkbox"]:has(input:checked) > span:first-child,
+        div[data-testid="stCheckbox"] [data-baseweb="checkbox"] input:checked + span,
         div[data-testid="stCheckbox"] [aria-checked="true"] {{
             background-color: #1F4E78 !important;
             border-color: #1F4E78 !important;
@@ -492,7 +494,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             color: #64748B;
             line-height: 1.4;
         }}
-        /* v2.6 Stepper indicator & collapsible 28px guidance banner */
+        /* v2.7 Stepper indicator & collapsible 28px guidance banner */
         .ws-step-chip {{
             display: inline-flex;
             align-items: center;
@@ -537,7 +539,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             display: flex;
             align-items: center;
             gap: 8px;
-            height: 28px;
+            height: 32px;
             box-sizing: border-box;
             padding: 0 12px;
             border-radius: 6px;
@@ -2209,7 +2211,7 @@ def render_top_toolbar() -> None:
             c0, c1, c2, c3, c4, c5 = st.columns([2.25, 1.15, 1.15, 1.15, 1.05, 1.15], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v2.6</span></div>",
+                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v2.7</span></div>",
                     unsafe_allow_html=True,
                 )
             with c1:
@@ -2416,10 +2418,10 @@ def render_four_quadrant_workstation() -> None:
     guide_on = bool(st.session_state.get("show_guide_banner", True))
     if guide_on:
         render_dynamic_guidance_bar(t, len(cands), len(ref_spectra))
-        row1_h, q1_tbl_h, q2_fig_h = 278, 214, 178
+        row1_h, q1_tbl_h, q2_fig_h = 278, 204, 178
         row2_h, q3_tbl_h, q4_fig_h = 342, 240, 278
     else:
-        row1_h, q1_tbl_h, q2_fig_h = 294, 230, 192
+        row1_h, q1_tbl_h, q2_fig_h = 294, 220, 192
         row2_h, q3_tbl_h, q4_fig_h = 360, 258, 296
 
     # ==================================================================
