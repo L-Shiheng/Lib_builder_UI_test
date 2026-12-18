@@ -66,7 +66,7 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.3",
+    page_title="岛津高分辨 MS/MS 建库工作台 v2.4",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -135,6 +135,24 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             background-color: #FFFFFF !important;
             border: 1px solid #D4DEE9 !important;
             box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+        }}
+
+        /* ------------------------------------------------------------------
+           CRITICAL FIX: Neutralize Streamlit's default `margin-bottom: -1rem`
+           on stMarkdownContainer which shifts inline markdown readouts DOWN ~8px
+           and causes the element below (.ws-meta-bar -> table) to overlap/clip!
+           ------------------------------------------------------------------ */
+        div[data-testid="stMarkdown"],
+        div[data-testid="stMarkdownContainer"] {{
+            margin: 0 !important;
+            padding: 0 !important;
+            line-height: 1.2 !important;
+        }}
+        div[data-testid="stMarkdownContainer"] > p {{
+            margin: 0 !important;
+        }}
+        div[data-testid="stElementContainer"] {{
+            margin: 0 !important;
         }}
 
         /* ------------------------------------------------------------------
@@ -312,13 +330,15 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             line-height: 1.1 !important;
             margin: 0 !important;
         }}
-        /* Override Streamlit BaseWeb checked checkbox fill from red to Shimadzu Navy */
-        div[data-testid="stCheckbox"] label span[data-baseweb="checkbox"] > span,
-        div[data-testid="stCheckbox"] [role="checkbox"][aria-checked="true"] {{
-            border-color: #1F4E78 !important;
+        /* Override Streamlit BaseWeb checked checkbox fill from red (#FF4B4B) to Shimadzu Navy */
+        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] > span:first-of-type,
+        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] input:checked + span,
+        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] span:has(svg) {{
+            border-color: #94A3B8 !important;
         }}
-        div[data-testid="stCheckbox"] input:checked + div,
-        div[data-testid="stCheckbox"] label > span:first-child:has(svg) {{
+        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] input:checked + span,
+        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] > span:first-of-type:has(svg),
+        div[data-testid="stCheckbox"] [aria-checked="true"] {{
             background-color: #1F4E78 !important;
             border-color: #1F4E78 !important;
         }}
@@ -356,13 +376,14 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             flex-wrap: wrap;
             align-items: center;
             gap: 5px;
-            padding: 4px 8px;
+            padding: 5px 8px;
+            margin: 2px 0 3px 0;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
             border-radius: 6px;
             font-size: 12px;
             color: #334155;
-            line-height: 1.3;
+            line-height: 1.35;
         }}
         .ws-panel-title {{
             display: inline-flex;
@@ -2039,7 +2060,7 @@ def render_top_toolbar() -> None:
             c0, c1, c2, c3 = st.columns([5.0, 1.45, 1.45, 1.45], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.3</span> "
+                    "<div class='ws-brand'>岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.4</span> "
                     "<span class='ws-pill ws-pill-slate'>等待导入数据</span></div>",
                     unsafe_allow_html=True,
                 )
@@ -2059,7 +2080,7 @@ def render_top_toolbar() -> None:
         with cols[0]:
             new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
             st.markdown(
-                f"<div class='ws-brand'>HRAM v2.3 <span class='ws-pill ws-pill-green'>{n_conf}/{n_total} 已审</span>{new_badge}</div>",
+                f"<div class='ws-brand'>HRAM v2.4 <span class='ws-pill ws-pill-green'>{n_conf}/{n_total} 已审</span>{new_badge}</div>",
                 unsafe_allow_html=True,
             )
 
@@ -2168,7 +2189,7 @@ def render_four_quadrant_workstation() -> None:
         cleaned_rows, qc_msg = [], "无通道数据"
 
     # 37% Left (~555px) | 63% Right (~945px) on 1920x1200 @ 125%
-    col_left, col_right = st.columns([0.37, 0.63])
+    col_left, col_right = st.columns([0.395, 0.605])
 
     # ==================================================================
     # LEFT COLUMN: Q1 (Compound Queue) & Q3 (6-Column Fragment Editor)
@@ -2216,7 +2237,7 @@ def render_four_quadrant_workstation() -> None:
                     name_disp = ("⚠️" if ti.is_isomer_group else "") + ti.raw_method_name
                     q_rows.append(
                         {
-                            "状态": f"{cur_mark}{st_ic} {ti.event_no:02d}",
+                            "状态": f"{cur_mark}{st_ic}{ti.event_no:02d}",
                             "化合物": name_disp,
                             "RT": round(sel_sp["apex_rt"], 2) if sel_sp else np.nan,
                             "峰": len(cands_i),
@@ -2315,7 +2336,7 @@ def render_four_quadrant_workstation() -> None:
                     df_peaks,
                     use_container_width=True,
                     hide_index=True,
-                    height=254,
+                    height=248,
                     disabled=[c for c in df_peaks.columns if c != "入库"],
                     column_config=col_cfg,
                     key=ed_key,
@@ -2367,7 +2388,7 @@ def render_four_quadrant_workstation() -> None:
 
                 # Row 2 aligned directly under Row 1 (CE label + CE pills + crisp right-packed Scan stepper)
                 r2_c0, r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns(
-                    [0.075, 0.365, 0.055, 0.350, 0.055, 0.100], vertical_alignment="center"
+                    [0.075, 0.355, 0.052, 0.366, 0.052, 0.100], vertical_alignment="center"
                 )
                 with r2_c0:
                     st.markdown("<div class='ws-panel-title'>能量</div>", unsafe_allow_html=True)
@@ -2468,7 +2489,7 @@ def render_four_quadrant_workstation() -> None:
                     selected_sim = ranked_refs[chosen_ri]
                 else:
                     st.markdown(
-                        "<div class='ws-scan-readout' style='justify-content:flex-start;color:#64748B;'>暂无公库参考谱（已启用子式与 MRM 辅助校验）</div>",
+                        "<div class='ws-scan-readout' style='justify-content:flex-start;color:#64748B;'>暂无公库参考谱 · 已启用子分子式与 MRM 辅助校验</div>",
                         unsafe_allow_html=True,
                     )
 
