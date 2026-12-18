@@ -1,4 +1,4 @@
-"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.3)."""
+"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.5)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def build_multice_chromatogram_fig(
     ref_rt: Optional[float] = None,
     rt_start: Optional[float] = None,
     rt_end: Optional[float] = None,
-    height: int = 195,
+    height: int = 194,
 ) -> go.Figure:
     """Plot compact overlaid TIC chromatograms with headroom so peak apex labels never clip."""
     fig = go.Figure()
@@ -228,7 +228,7 @@ def build_mirror_plot_fig(
     mrm_q3_qual: Optional[float] = None,
     precursor_mz: Optional[float] = None,
     ce: float = 0.0,
-    height: int = 286,
+    height: int = 296,
 ) -> go.Figure:
     """
     Build compact workstation Mirror Plot with smart anti-collision m/z labels and clean margins.
@@ -412,16 +412,22 @@ def build_mirror_plot_fig(
             annotation_font=dict(size=9.5, color="#6D28D9", family=FONT_FAMILY),
         )
 
+    # Left-aligned title at exact same y=1.02 paper baseline as right-aligned legend
+    fig.add_annotation(
+        x=0.0,
+        y=1.03,
+        xref="paper",
+        yref="paper",
+        xanchor="left",
+        yanchor="bottom",
+        text=f"<b>{title_str}</b>",
+        showarrow=False,
+        font=dict(size=11.5, color="#1F4E78", family=FONT_FAMILY),
+    )
+
     fig.update_layout(
         font=dict(family=FONT_FAMILY, size=11, color="#334155"),
-        title=dict(
-            text=title_str,
-            font=dict(size=11.5, color="#1F4E78", family=FONT_FAMILY),
-            x=0.0,
-            xanchor="left",
-            y=0.97,
-            yanchor="top",
-        ),
+        title=None,
         xaxis=dict(
             title=dict(text="m/z", font=dict(size=11)),
             tickfont=dict(size=10),
@@ -438,7 +444,7 @@ def build_mirror_plot_fig(
             gridcolor="#F1F5F9",
         ),
         height=height,
-        margin=dict(l=48, r=10, t=30, b=34),
+        margin=dict(l=48, r=10, t=32, b=34),
         legend=dict(
             orientation="h",
             yanchor="bottom",
