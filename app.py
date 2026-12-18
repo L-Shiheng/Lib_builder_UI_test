@@ -1,5 +1,5 @@
 """
-Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.5
+Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.6
 Desktop-grade Single-Screen Four-Quadrant Workstation (Scheme B, tuned for 1920x1200 @ 125%).
 - Pure callback-driven state transitions (ZERO st.rerun() in the workstation -> mathematically impossible to enter rerun loops)
 - Pixel-locked 34px/36px unified button, popover, link_button, selectbox, and segmented_control alignment
@@ -66,7 +66,7 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.5",
+    page_title="岛津高分辨 MS/MS 建库工作台 v2.6",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -492,6 +492,83 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             color: #64748B;
             line-height: 1.4;
         }}
+        /* v2.6 Stepper indicator & collapsible 28px guidance banner */
+        .ws-step-chip {{
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            height: {ctrl_h};
+            width: 100%;
+            box-sizing: border-box;
+            padding: 0 8px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }}
+        .ws-step-active {{
+            background: #E8F1FA;
+            color: #1F4E78;
+            border: 1px solid #93C5FD;
+        }}
+        .ws-step-done {{
+            background: #ECFDF5;
+            color: #15803D;
+            border: 1px solid #86EFAC;
+        }}
+        .ws-step-idle {{
+            background: #F8FAFC;
+            color: #64748B;
+            border: 1px dashed #CBD5E1;
+        }}
+        .ws-vdiv {{
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: {ctrl_h};
+            color: #CBD5E1;
+            font-size: 14px;
+            font-weight: 300;
+            user-select: none;
+        }}
+        .ws-guide-bar {{
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            height: 28px;
+            box-sizing: border-box;
+            padding: 0 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            line-height: 1.2;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }}
+        .ws-guide-info {{
+            background: #EFF6FF;
+            border: 1px solid #BFDBFE;
+            color: #1E40AF;
+        }}
+        .ws-guide-warn {{
+            background: #FFFBEB;
+            border: 1px solid #FDE68A;
+            color: #92400E;
+        }}
+        .ws-guide-done {{
+            background: #F0FDF4;
+            border: 1px solid #BBF7D0;
+            color: #166534;
+        }}
+        .ws-status-badge-right {{
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            height: {ctrl_h};
+            white-space: nowrap;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -628,6 +705,7 @@ def init_state() -> None:
         "queue_table_ver": 0,
         "editor_ver": 0,
         "last_status_toast": "",
+        "show_guide_banner": True,
         "db_batch_summary": "",
         "db_batch_warn": "",
         "db_batch_diag": "",
@@ -1182,6 +1260,26 @@ def _cb_filter_change() -> None:
         st.session_state["q1_filter_seg"] = st.session_state["queue_filter"]
 
 
+def count_auto_confirmable() -> int:
+    cnt = 0
+    for idx, t in enumerate(st.session_state["targets"]):
+        cands = st.session_state["candidates_by_target"].get(idx, [])
+        scored = st.session_state["scored_peaks_by_target"].get(idx, [])
+        cur = st.session_state["curations"][idx]
+        if cur["status"] != "pending":
+            continue
+        if len(cands) == 1 and not t.is_isomer_group and t.mass_check_ok and cands[0].max_bpi >= 800:
+            cnt += 1
+        elif len(cands) > 1 and not t.is_isomer_group and scored and scored[0]["best_cosine"] >= 0.85:
+            if len(scored) < 2 or (scored[0]["best_cosine"] - scored[1]["best_cosine"]) >= 0.25:
+                cnt += 1
+    return cnt
+
+
+def _cb_hide_guide() -> None:
+    st.session_state["show_guide_banner"] = False
+
+
 def _cb_auto_confirm() -> None:
     n_ac = run_auto_confirm_high_confidence()
     st.session_state["last_status_toast"] = f"已自动确认 {n_ac} 条高置信度单峰条目"
@@ -1299,25 +1397,25 @@ def _cb_refresh_single_db(t_idx: int) -> None:
 def render_import_panel(in_dialog: bool = False) -> None:
     c1, c2 = st.columns([1.15, 1.0])
     with c1:
-        st.markdown("**① 采集数据与方法表**")
+        st.markdown("**① 上传采集数据与方法表（必填）**")
         mzml_uploads = st.file_uploader(
-            "上传多 CE `.mzML` / `.mzML.gz` 文件（支持多选）",
+            "上传同一混标的多 CE `.mzML` / `.mzML.gz` 文件（支持一次多选）",
             type=["mzml", "gz"],
             accept_multiple_files=True,
             key="dlg_mzml_up" if in_dialog else "wel_mzml_up",
             help="建议本地 gzip 压缩为 .mzML.gz 后上传，体积缩小约 85%。",
         )
         method_upload = st.file_uploader(
-            "上传 LabSolutions 方法参数表（`.xlsx` / `.csv`）",
+            "上传对应 LabSolutions 方法参数表（`.xlsx` / `.csv`）",
             type=["xlsx", "xls", "csv"],
             key="dlg_method_up" if in_dialog else "wel_method_up",
             help="同一混标多个 CE 文件只需传一份方法表，程序自动以 mzML 内部真实 CE 为准。",
         )
 
     with c2:
-        st.markdown("**② 固定总表与可选本地 MSP**")
+        st.markdown("**② 标准品总表与本地参考谱（可选，留空直接用内置表）**")
         master_upload = st.file_uploader(
-            "自定义标准品总表（留空自动使用内置 180 条标准总表）",
+            "上传自定义标准品总表（留空默认使用内置 180 条标准总表）",
             type=["xlsx", "xls", "csv"],
             key="dlg_master_up" if in_dialog else "wel_master_up",
         )
@@ -1329,7 +1427,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
                 st.error(f"总表解析失败：{e}")
         elif st.session_state["master_df"] is not None:
             st.markdown(
-                f"<div class='ws-info-chip'>✅ <span>内置标准化总表已就绪：<b>{len(st.session_state['master_df'])}</b> 条暴露组标准品</span></div>",
+                f"<div class='ws-info-chip'>✅ <span>内置标准化总表已就绪：<b>{len(st.session_state['master_df'])}</b> 条暴露组标准品（含新增化合物也可自动识别）</span></div>",
                 unsafe_allow_html=True,
             )
 
@@ -1349,35 +1447,50 @@ def render_import_panel(in_dialog: bool = False) -> None:
             st.info("已自动加载仓库内置 MSP：" + "、".join(st.session_state["bundled_msp_names"]))
 
     auto_enrich_after_parse = st.checkbox(
-        "解析完成后自动执行联网补全（PubChem CAS/结构 + MassBank/MoNA 公库 MS/MS）",
+        "解析完成后自动联网补全（PubChem CAS/结构 + MassBank/MoNA 公库 MS/MS，推荐保持勾选）",
         value=True,
         key="dlg_auto_enrich" if in_dialog else "wel_auto_enrich",
     )
 
-    b1, b2, b3 = st.columns([1.35, 1.35, 1.10], vertical_alignment="center")
-    with b1:
-        do_parse = st.button(
-            ":material/rocket_launch: 解析数据并进入四宫格工作台",
-            type="primary",
-            use_container_width=True,
-            key="dlg_btn_parse" if in_dialog else "wel_btn_parse",
-        )
-    with b2:
-        do_enrich_only = st.button(
-            ":material/public: 重新联网补全当前批次公库",
-            disabled=not st.session_state["data_ready"],
-            use_container_width=True,
-            key="dlg_btn_enrich" if in_dialog else "wel_btn_enrich",
-        )
-    with b3:
-        if not in_dialog:
-            if st.button(":material/library_books: 总表与 MOL 初始化", use_container_width=True, key="wel_btn_master"):
-                open_export_dialog()
+    # Clear single primary CTA — NO duplicate buttons with top bar or Q1!
+    do_enrich_only = False
+    if not in_dialog:
+        # Welcome screen: ONLY ONE clear primary CTA button
+        a1, a2 = st.columns([1.6, 2.4], vertical_alignment="center")
+        with a1:
+            do_parse = st.button(
+                ":material/rocket_launch: 开始解析并自动联网进入工作台",
+                type="primary",
+                use_container_width=True,
+                key="wel_btn_parse",
+            )
+        with a2:
+            st.caption("👉 上传完 `.mzML` 与方法表后**只需点这一个按钮**，解析与联网补全完成后自动进入四宫格审核界面。")
+    else:
+        # Import dialog: primary button for parsing new uploads; secondary button ONLY shown if batch already loaded
+        if st.session_state["data_ready"]:
+            a1, a2 = st.columns([1.45, 1.45], vertical_alignment="center")
+            with a1:
+                do_parse = st.button(
+                    ":material/rocket_launch: 解析新上传文件（替换当前批次）",
+                    type="primary",
+                    use_container_width=True,
+                    key="dlg_btn_parse",
+                )
+            with a2:
+                do_enrich_only = st.button(
+                    ":material/public: 仅重新联网补全当前批次公库",
+                    use_container_width=True,
+                    key="dlg_btn_enrich",
+                    help="仅在刚才有条目联网超时或你刚补充了新增化合物英文名时点击",
+                )
         else:
-            if st.button(":material/bolt: 一键确认高置信单峰", disabled=not st.session_state["data_ready"], use_container_width=True, key="dlg_btn_autoconf"):
-                n_ac = run_auto_confirm_high_confidence()
-                st.session_state["last_status_toast"] = f"已自动确认 {n_ac} 条高置信度化合物"
-                st.rerun()
+            do_parse = st.button(
+                ":material/rocket_launch: 开始解析并自动联网进入工作台",
+                type="primary",
+                use_container_width=True,
+                key="dlg_btn_parse",
+            )
 
     if do_parse:
         if not mzml_uploads:
@@ -1450,7 +1563,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
 
         new_indices = [i for i, t in enumerate(st.session_state["targets"]) if not t.master_matched]
         if new_indices:
-            st.markdown(f"**🆕 检测到 {len(new_indices)} 个总表外新增化合物（补充英文名后点击保存并重新联网）**")
+            st.markdown(f"**🆕 检测到 {len(new_indices)} 个总表外新增化合物（补充英文名后点击保存，再点上方「仅重新联网补全」）**")
             new_rows = [
                 {
                     "事件号": st.session_state["targets"][i].event_no,
@@ -1471,7 +1584,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
                 disabled=["事件号", "原始方法表名称", "前体 m/z"],
                 key="dlg_new_comp_editor",
             )
-            if st.button("💾 保存新增化合物信息并重算理论质量", key="dlg_save_new_comp"):
+            if st.button(":material/save: 保存新增化合物信息并重算理论质量", key="dlg_save_new_comp"):
                 for row_pos, t_i in enumerate(new_indices):
                     t = st.session_state["targets"][t_i]
                     ed = df_new_edit.iloc[row_pos]
@@ -1488,7 +1601,7 @@ def render_import_panel(in_dialog: bool = False) -> None:
                             t.mass_check_ok = abs(t.mass_error_mda) <= 10.0
                             t.notes = "新增化合物(质量校验通过)" if t.mass_check_ok else f"新增化合物(偏差 {t.mass_error_mda:+.1f} mDa)"
                 st.session_state["cleaned_rows_cache"] = {}
-                st.success("已保存！可点击上方「🌐 重新联网补全当前批次公库」拉取 CAS 与公库参考谱。")
+                st.success("已保存！可点击上方「仅重新联网补全当前批次公库」拉取 CAS 与公库参考谱。")
 
 
 # ==============================================================================
@@ -1840,49 +1953,48 @@ def open_export_dialog() -> None:
                         sub = [r for r in export_records if r.ce == ce_val]
                         csv_bundle[f"shimadzu_hram_CE{ce_val:g}_{ts_str}.csv"] = build_shimadzu_csv_bytes(sub, inc_sm, tr_cm)
 
-                dl1, dl2 = st.columns([1.3, 1.3], vertical_alignment="center")
-                with dl1:
-                    if export_mode == "merged_csv":
-                        fn, fb = next(iter(csv_bundle.items()))
-                        st.download_button(
-                            f"⬇️ 直接下载岛津高分辨库总 CSV（{len(export_records)} 条）",
-                            data=fb,
-                            file_name=fn,
-                            mime="text/csv",
-                            type="primary",
-                            use_container_width=True,
-                        )
-                with dl2:
-                    if enable_mol and st.button("📦 生成本批次 CSV + .mol 打包 ZIP", use_container_width=True, key="dlg_pack_batch_mol"):
-                        prog = st.progress(0.0, text="正在拉取本批次 .mol...")
-                        for pos_i, (_, t) in enumerate(eligible_targets):
-                            ckey = _mol_cache_key(t)
-                            m_fn = _resolve_mol_filename(t)
-                            prog.progress((pos_i + 0.3) / max(len(eligible_targets), 1), text=f"[{pos_i+1}/{len(eligible_targets)}] {m_fn}")
-                            m_txt = mol_cache.get(ckey, {}).get("mol_text", "")
-                            if not m_txt:
-                                m_txt, m_src = fetch_mol_block(t.inchikey, t.en_name, t.smiles, t.cas, title=t.en_name or t.cas or t.compound_id)
-                                if m_txt:
-                                    mol_cache[ckey] = {"mol_text": m_txt, "source": m_src}
-                            if m_txt:
-                                mol_files_for_zip[m_fn] = m_txt
-                        prog.empty()
-
-                if enable_mol and mol_files_for_zip:
-                    z_b = build_library_bundle_zip(csv_bundle, mol_files_for_zip, norm_mol_folder)
+                if export_mode == "merged_csv":
+                    fn, fb = next(iter(csv_bundle.items()))
                     st.download_button(
-                        f"⬇️ 下载本批次打包 ZIP（CSV + {len(mol_files_for_zip)} 个 .mol）",
-                        data=z_b,
-                        file_name=f"shimadzu_hram_bundle_{ts_str}.zip",
-                        mime="application/zip",
+                        f":material/download: 直接下载岛津高分辨库总 CSV（{len(export_records)} 条）",
+                        data=fb,
+                        file_name=fn,
+                        mime="text/csv",
+                        type="primary",
                         use_container_width=True,
                     )
-
-                if export_mode == "per_ce_csv":
-                    cols_ce = st.columns(min(len(csv_bundle), 4))
+                else:
+                    cols_ce = st.columns(min(len(csv_bundle), 4), vertical_alignment="center")
                     for i, (fn, fb) in enumerate(csv_bundle.items()):
                         with cols_ce[i % len(cols_ce)]:
-                            st.download_button(f"⬇️ {fn}", data=fb, file_name=fn, mime="text/csv", use_container_width=True)
+                            st.download_button(f":material/download: {fn}", data=fb, file_name=fn, mime="text/csv", type="primary", use_container_width=True)
+
+                if enable_mol:
+                    with st.expander("（可选）首次未初始化本地 MOL 目录？点此打包本批次 CSV + .mol (.zip)", expanded=bool(mol_files_for_zip)):
+                        if len(mol_files_for_zip) < len(eligible_targets):
+                            if st.button(f":material/archive: 拉取并打包本批次 {len(eligible_targets)} 个化合物的 .mol + CSV", use_container_width=True, key="dlg_pack_batch_mol"):
+                                prog = st.progress(0.0, text="正在拉取本批次 .mol...")
+                                for pos_i, (_, t) in enumerate(eligible_targets):
+                                    ckey = _mol_cache_key(t)
+                                    m_fn = _resolve_mol_filename(t)
+                                    prog.progress((pos_i + 0.3) / max(len(eligible_targets), 1), text=f"[{pos_i+1}/{len(eligible_targets)}] {m_fn}")
+                                    m_txt = mol_cache.get(ckey, {}).get("mol_text", "")
+                                    if not m_txt:
+                                        m_txt, m_src = fetch_mol_block(t.inchikey, t.en_name, t.smiles, t.cas, title=t.en_name or t.cas or t.compound_id)
+                                        if m_txt:
+                                            mol_cache[ckey] = {"mol_text": m_txt, "source": m_src}
+                                    if m_txt:
+                                        mol_files_for_zip[m_fn] = m_txt
+                                prog.empty()
+                        if mol_files_for_zip:
+                            z_b = build_library_bundle_zip(csv_bundle, mol_files_for_zip, norm_mol_folder)
+                            st.download_button(
+                                f":material/folder_zip: 下载本批次打包 ZIP（CSV + {len(mol_files_for_zip)} 个 .mol）",
+                                data=z_b,
+                                file_name=f"shimadzu_hram_bundle_{ts_str}.zip",
+                                mime="application/zip",
+                                use_container_width=True,
+                            )
 
                 prev_df = pd.DataFrame(
                     [
@@ -2056,7 +2168,7 @@ def _render_settings_popover_body() -> None:
     st.number_input("最小质量容差 (Da)", 0.001, 0.050, step=0.001, format="%.3f", key="cfg_min_da_tol")
     st.checkbox("保护残留母离子 (SOP 4.2)", key="cfg_protect_prec")
     st.checkbox("自动剔除无合法子式高响应杂峰", key="cfg_auto_drop_unassigned")
-    st.checkbox("默认替换为理论精确 m/z", key="cfg_replace_theo")
+    st.checkbox("全局默认替换为理论精确 m/z", key="cfg_replace_theo", help="对所有未单独设置的化合物生效；左下「本谱理论m/z」可针对当前化合物单独覆写")
     st.divider()
     st.markdown("**🌐 公库检索源**")
     st.checkbox("启用 MassBank Europe", key="opt_use_massbank")
@@ -2065,63 +2177,107 @@ def _render_settings_popover_body() -> None:
     st.checkbox("自动用 PubChem 补全 CAS/SMILES", key="opt_auto_pubchem")
 
 
+def _render_guide_popover_body() -> None:
+    st.markdown("**🧭 三步完成岛津高分辨建库**")
+    st.markdown(
+        """
+- **步骤 ① 导入数据**：上传同一混标的多 CE `.mzML` 与 1 份方法表，点一次解析自动联网补全。
+- **步骤 ② 复核谱图（四宫格顺时针核对）**：
+  - 先点左上 **`⚡ 快审`** 批量放行干净单峰；
+  - 切到 **`待核 / 多峰`**，按 **`① 队列 → ② 定峰 → ③ 镜像对比 → ④ 碎片微调`** 逐条核查；
+  - 核对无误点右上 **`确认并下一个`**（不入库点 **`跳过`**）。
+- **步骤 ③ 导出建库**：全部审完后顶部 **`③ 导出建库`** 自动亮起深蓝，一键补齐缺失 CAS 并下载岛津 CSV。
+        """
+    )
+    st.divider()
+    st.checkbox("在工作台顶部显示「动态下一步指引条」", key="show_guide_banner")
+
+
 def render_top_toolbar() -> None:
     targets: List[TargetEvent] = st.session_state["targets"]
     ready = bool(st.session_state["data_ready"] and targets)
 
     n_total = len(targets)
     n_conf = sum(1 for i in range(n_total) if st.session_state["curations"][i]["status"] == "confirmed") if ready else 0
+    n_skip = sum(1 for i in range(n_total) if st.session_state["curations"][i]["status"] == "skipped") if ready else 0
+    n_pend = (n_total - n_conf - n_skip) if ready else 0
     n_new = sum(1 for t in targets if not t.master_matched) if ready else 0
 
     with st.container(border=True):
         if not ready:
-            c0, c1, c2, c3 = st.columns([5.0, 1.45, 1.45, 1.45], vertical_alignment="center")
+            # Welcome toolbar: 3-step visual roadmap + secondary tools ONLY (no duplicate mzCloud or welcome button)
+            c0, c1, c2, c3, c4, c5 = st.columns([2.25, 1.15, 1.15, 1.15, 1.05, 1.15], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.5</span> "
-                    "<span class='ws-pill ws-pill-slate'>等待导入数据</span></div>",
+                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v2.6</span></div>",
                     unsafe_allow_html=True,
                 )
             with c1:
-                with st.popover(":material/tune: 参数设置", use_container_width=True):
-                    _render_settings_popover_body()
+                st.markdown("<div class='ws-step-chip ws-step-active'>① 导入数据</div>", unsafe_allow_html=True)
             with c2:
-                if st.button(":material/library_books: 总表与 MOL", use_container_width=True, key="tb_wel_export"):
-                    open_export_dialog()
+                st.markdown("<div class='ws-step-chip ws-step-idle'>② 复核谱图</div>", unsafe_allow_html=True)
             with c3:
-                st.link_button(":material/open_in_new: mzCloud", "https://www.mzcloud.org/", use_container_width=True)
+                st.markdown("<div class='ws-step-chip ws-step-idle'>③ 导出建库</div>", unsafe_allow_html=True)
+            with c4:
+                with st.popover(":material/tune: 参数", use_container_width=True):
+                    _render_settings_popover_body()
+            with c5:
+                if st.button(":material/library_books: 总表/MOL", use_container_width=True, key="tb_wel_export", help="维护固定 180 条总表或一次性初始化本地 MOL 目录"):
+                    open_export_dialog()
             return
 
-        # Balanced 3-zone toolbar (all controls locked to exact 32px height & 100% column width)
-        cols = st.columns([1.60, 0.98, 0.98, 0.98, 1.04, 0.22, 0.40, 0.40, 1.38, 0.78, 0.78], vertical_alignment="center")
+        # Active Workstation Toolbar:
+        # [Brand] | [① 导入数据] [② 复核 X/Y] [③ 导出建库] | [⚙️参数] [📊总览] [?指引] | [⏮] [⏭] [✅ 确认并下一个] [🚫跳过] [↺重置]
+        all_done = (n_pend == 0 and n_total > 0)
+        cols = st.columns(
+            [0.88, 0.92, 0.96, 0.96, 0.14, 0.72, 0.72, 0.68, 0.14, 0.40, 0.40, 1.28, 0.68, 0.68],
+            vertical_alignment="center",
+        )
 
         with cols[0]:
             new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
-            st.markdown(
-                f"<div class='ws-brand'>HRAM v2.5 <span class='ws-pill ws-pill-green'>{n_conf}/{n_total} 已审</span>{new_badge}</div>",
-                unsafe_allow_html=True,
-            )
+            st.markdown(f"<div class='ws-brand'>HRAM{new_badge}</div>", unsafe_allow_html=True)
 
+        # Zone 1: 3-Step Main Workflow
         with cols[1]:
-            if st.button(":material/folder_open: 导入/联网", use_container_width=True, key="tb_import"):
+            if st.button(":material/check_circle: ① 导入", use_container_width=True, key="tb_import", help="步骤①：重新导入文件、补全新增化合物或重刷公库"):
                 open_import_dialog()
-
         with cols[2]:
-            with st.popover(":material/tune: 除杂参数", use_container_width=True):
-                _render_settings_popover_body()
-
+            step2_cls = "ws-step-done" if all_done else "ws-step-active"
+            step2_txt = f"② 已审 {n_conf}/{n_total}" if all_done else f"② 复核 {n_conf}/{n_total}"
+            st.markdown(f"<div class='ws-step-chip {step2_cls}' title='已确认 {n_conf} / 待核 {n_pend} / 跳过 {n_skip}'>{step2_txt}</div>", unsafe_allow_html=True)
         with cols[3]:
-            if st.button(":material/analytics: 质控总览", use_container_width=True, key="tb_overview"):
-                open_overview_dialog()
-
-        with cols[4]:
-            if st.button(":material/download: 导出与总表", use_container_width=True, key="tb_export"):
+            if st.button(
+                ":material/download: ③ 导出建库",
+                type="primary" if all_done else "secondary",
+                use_container_width=True,
+                key="tb_export",
+                help="步骤③：审核完成后点此导出岛津高分辨 CSV（自动检查缺失 CAS 与固定 MOL 路径）",
+            ):
                 open_export_dialog()
 
-        filtered = get_filtered_indices()
+        with cols[4]:
+            st.markdown("<div class='ws-vdiv'>|</div>", unsafe_allow_html=True)
+
+        # Zone 2: Secondary Tools (on-demand)
+        with cols[5]:
+            with st.popover(":material/tune: 参数", use_container_width=True):
+                _render_settings_popover_body()
         with cols[6]:
+            if st.button(":material/analytics: 总览", use_container_width=True, key="tb_overview", help="查看全批次质控指标表并快速跳转"):
+                open_overview_dialog()
+        with cols[7]:
+            with st.popover(":material/help_outline: 指引", use_container_width=True):
+                _render_guide_popover_body()
+
+        with cols[8]:
+            st.markdown("<div class='ws-vdiv'>|</div>", unsafe_allow_html=True)
+
+        # Zone 3: Pinned Compound Review Controls (distinct skip_previous / skip_next icons vs Q2 Scan chevrons!)
+        filtered = get_filtered_indices()
+        with cols[9]:
             st.button(
-                ":material/chevron_left:",
+                ":material/skip_previous:",
                 disabled=(len(filtered) <= 1),
                 use_container_width=True,
                 help="上一个化合物",
@@ -2129,9 +2285,9 @@ def render_top_toolbar() -> None:
                 on_click=_cb_nav_step,
                 args=(-1,),
             )
-        with cols[7]:
+        with cols[10]:
             st.button(
-                ":material/chevron_right:",
+                ":material/skip_next:",
                 disabled=(len(filtered) <= 1),
                 use_container_width=True,
                 help="下一个化合物",
@@ -2139,22 +2295,23 @@ def render_top_toolbar() -> None:
                 on_click=_cb_nav_step,
                 args=(1,),
             )
-        with cols[8]:
+        with cols[11]:
             st.button(
                 ":material/check_circle: 确认并下一个",
-                type="primary",
+                type="secondary" if all_done else "primary",
                 use_container_width=True,
                 key="tb_confirm_next",
                 on_click=_cb_confirm_and_next,
             )
-        with cols[9]:
+        with cols[12]:
             st.button(
                 ":material/block: 跳过",
                 use_container_width=True,
+                help="标记跳过/需重采，并跳转下一条",
                 key="tb_skip",
                 on_click=_cb_skip_and_next,
             )
-        with cols[10]:
+        with cols[13]:
             st.button(
                 ":material/restart_alt: 重置",
                 use_container_width=True,
@@ -2162,6 +2319,55 @@ def render_top_toolbar() -> None:
                 key="tb_reset",
                 on_click=_cb_reset_current,
             )
+
+
+def render_dynamic_guidance_bar(
+    t: TargetEvent,
+    n_cands: int,
+    n_refs: int,
+) -> None:
+    """Compact 28px context-aware next-step prompt bar (zero st.rerun(), 1-click hide)."""
+    if not st.session_state.get("show_guide_banner", True):
+        return
+
+    targets = st.session_state["targets"]
+    n_total = len(targets)
+    n_conf = sum(1 for i in range(n_total) if st.session_state["curations"][i]["status"] == "confirmed")
+    n_skip = sum(1 for i in range(n_total) if st.session_state["curations"][i]["status"] == "skipped")
+    n_pend = n_total - n_conf - n_skip
+    auto_ok = count_auto_confirmable()
+    cn_name = t.cn_name or t.raw_method_name
+
+    if n_pend == 0 and n_total > 0:
+        bar_cls = "ws-guide-done"
+        msg = f"🎉 全部 {n_total} 条化合物已复核完毕（已确认 {n_conf} / 跳过 {n_skip}）！请点击顶部蓝色「③ 导出建库」下载岛津 CSV。"
+    elif n_conf == 0 and auto_ok > 0:
+        bar_cls = "ws-guide-info"
+        msg = f"💡 起步建议：检出 {auto_ok} 条高置信干净单峰，可先点左上「⚡ 快审」一键确认，再切「待核 / 多峰」集中人工复核。"
+    elif t.is_isomer_group:
+        bar_cls = "ws-guide-warn"
+        msg = f"⚠️ 同分异构体（{cn_name}）：请先在右上「② 定峰」切换候选峰，对照右下「③ 镜像对比」与参考 RT 锁定目标峰，再点「确认并下一个」。"
+    elif n_cands > 1:
+        bar_cls = "ws-guide-warn"
+        msg = f"⚠️ 多峰化合物（{cn_name}，{n_cands} 个候选峰）：请在右上「② 定峰」切换峰位并比对右下「③ 镜像对比」分数，锁定后再点「确认并下一个」。"
+    elif n_refs == 0:
+        bar_cls = "ws-guide-info"
+        msg = f"🔎 暂无公库谱（{cn_name}）：请对照右下橙色 MRM 特征子离子或点「mzCloud」核验，核对左下「④ 碎片微调」后点「确认并下一个」。"
+    else:
+        bar_cls = "ws-guide-info"
+        msg = f"👉 单峰化合物（{cn_name}）：核对右下「③ 镜像对比」与左下「④ 碎片微调」无误后，点右上「确认并下一个」（已确认 {n_conf}/{n_total}）。"
+
+    g1, g2 = st.columns([0.965, 0.035], vertical_alignment="center")
+    with g1:
+        st.markdown(f"<div class='ws-guide-bar {bar_cls}'>{msg}</div>", unsafe_allow_html=True)
+    with g2:
+        st.button(
+            ":material/close:",
+            key="guide_close_btn",
+            use_container_width=True,
+            help="隐藏流程指引条（随时可在顶部「? 指引」重新开启）",
+            on_click=_cb_hide_guide,
+        )
 
 
 # ==============================================================================
@@ -2206,20 +2412,32 @@ def render_four_quadrant_workstation() -> None:
     else:
         cleaned_rows, qc_msg = [], "无通道数据"
 
+    # Collapsible 28px next-step guidance banner (dynamically adapts row heights so total stays <= 770px!)
+    guide_on = bool(st.session_state.get("show_guide_banner", True))
+    if guide_on:
+        render_dynamic_guidance_bar(t, len(cands), len(ref_spectra))
+        row1_h, q1_tbl_h, q2_fig_h = 278, 214, 178
+        row2_h, q3_tbl_h, q4_fig_h = 342, 240, 278
+    else:
+        row1_h, q1_tbl_h, q2_fig_h = 294, 230, 192
+        row2_h, q3_tbl_h, q4_fig_h = 360, 258, 296
+
     # ==================================================================
-    # TOP ROW (height=294px locked on BOTH Q1 and Q2 -> razor-sharp center crosshair!)
+    # TOP ROW (pixel-locked equal height on BOTH Q1 and Q2 -> razor-sharp center crosshair!)
     # ==================================================================
     top_left, top_right = st.columns([0.395, 0.605])
 
     # ---- QUADRANT ①: Compound Queue (Top-Left) ----
     with top_left:
-        with st.container(border=True, height=294):
+        with st.container(border=True, height=row1_h):
             n_all = len(targets)
             n_pend = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "pending")
             n_multi = sum(1 for i in range(n_all) if len(st.session_state["candidates_by_target"].get(i, [])) > 1 or targets[i].is_isomer_group)
             n_conf = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "confirmed")
 
-            qf1, qf2 = st.columns([0.74, 0.26], vertical_alignment="center")
+            qf0, qf1, qf2 = st.columns([0.16, 0.62, 0.22], vertical_alignment="center")
+            with qf0:
+                st.markdown("<div class='ws-panel-title'>① 队列</div>", unsafe_allow_html=True)
             with qf1:
                 _segmented_cb(
                     "筛选",
@@ -2241,7 +2459,6 @@ def render_four_quadrant_workstation() -> None:
             if not filtered_indices:
                 st.success("当前筛选条件下已无待处理条目！")
             else:
-                # Format RT / 峰 / Cos as crisp compact strings -> zero horizontal overflow, zero `None` text!
                 q_rows = []
                 for i in filtered_indices:
                     ti = targets[i]
@@ -2270,7 +2487,7 @@ def render_four_quadrant_workstation() -> None:
                     df_q,
                     use_container_width=True,
                     hide_index=True,
-                    height=230,
+                    height=q1_tbl_h,
                     on_select=lambda _k=df_key, _f=_snap_filtered: _cb_queue_select(_k, _f),
                     selection_mode="single-row",
                     column_config={
@@ -2285,7 +2502,7 @@ def render_four_quadrant_workstation() -> None:
 
     # ---- QUADRANT ②: Multi-CE Overlay Chromatogram (Top-Right) ----
     with top_right:
-        with st.container(border=True, height=294):
+        with st.container(border=True, height=row1_h):
             if not ce_traces:
                 st.error("当前上传的 mzML 文件中未找到匹配该事件前体离子的扫描通道。")
             else:
@@ -2303,10 +2520,10 @@ def render_four_quadrant_workstation() -> None:
                         mrm_s = " MRM" if sp["mrm_hits"] else ""
                         return f"{star}P{pid} {sp['apex_rt']:.2f}m{db_s}{mrm_s}"
 
-                    pk_bar_l, pk_bar_r = st.columns([0.075, 0.925], vertical_alignment="center")
+                    pk_bar_l, pk_bar_m, pk_bar_r = st.columns([0.10, 0.72, 0.18], vertical_alignment="center")
                     with pk_bar_l:
-                        st.markdown("<div class='ws-panel-title'>候选峰</div>", unsafe_allow_html=True)
-                    with pk_bar_r:
+                        st.markdown("<div class='ws-panel-title'>② 定峰</div>", unsafe_allow_html=True)
+                    with pk_bar_m:
                         pk_seg_key = f"q2_peak_seg_{t_idx}"
                         st.session_state[pk_seg_key] = cur_pid
                         _segmented_cb(
@@ -2318,9 +2535,16 @@ def render_four_quadrant_workstation() -> None:
                             on_change=_cb_peak_change,
                             args=(t_idx, pk_seg_key),
                         )
+                    with pk_bar_r:
+                        if t.is_isomer_group:
+                            st.markdown("<div class='ws-status-badge-right'><span class='ws-pill ws-pill-amber'>⚠ 异构体请核对</span></div>", unsafe_allow_html=True)
+                        elif len(cands) > 1:
+                            st.markdown(f"<div class='ws-status-badge-right'><span class='ws-pill ws-pill-amber'>⚠ {len(cands)}峰请核对</span></div>", unsafe_allow_html=True)
+                        else:
+                            st.markdown("<div class='ws-status-badge-right'><span class='ws-pill ws-pill-green'>单峰已锁</span></div>", unsafe_allow_html=True)
 
                 r2_c0, r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns(
-                    [0.075, 0.345, 0.055, 0.365, 0.055, 0.105], vertical_alignment="center"
+                    [0.10, 0.32, 0.055, 0.365, 0.055, 0.105], vertical_alignment="center"
                 )
                 with r2_c0:
                     st.markdown("<div class='ws-panel-title'>能量</div>", unsafe_allow_html=True)
@@ -2348,7 +2572,7 @@ def render_four_quadrant_workstation() -> None:
                         key=f"q2_prev_sc_{t_idx}_{active_ce}",
                         disabled=(prev_sc_num is None),
                         use_container_width=True,
-                        help="上一 Scan",
+                        help="微调：前一张 Scan",
                         on_click=_cb_step_scan,
                         args=(t_idx, active_ce, prev_sc_num),
                     )
@@ -2366,7 +2590,7 @@ def render_four_quadrant_workstation() -> None:
                         key=f"q2_next_sc_{t_idx}_{active_ce}",
                         disabled=(next_sc_num is None),
                         use_container_width=True,
-                        help="下一 Scan",
+                        help="微调：后一张 Scan",
                         on_click=_cb_step_scan,
                         args=(t_idx, active_ce, next_sc_num),
                     )
@@ -2389,23 +2613,23 @@ def render_four_quadrant_workstation() -> None:
                     ref_rt=t.ref_rt,
                     rt_start=t.rt_start,
                     rt_end=t.rt_end,
-                    height=192,
+                    height=q2_fig_h,
                 )
                 st.plotly_chart(chrom_fig, use_container_width=True, config={"displayModeBar": False})
 
     # ==================================================================
-    # BOTTOM ROW (height=360px locked on BOTH Q3 and Q4 -> flush bottom border!)
+    # BOTTOM ROW (pixel-locked equal height on BOTH Q3 and Q4 -> flush bottom border!)
     # ==================================================================
     bot_left, bot_right = st.columns([0.395, 0.605])
 
-    # ---- QUADRANT ③: Compact 6-Column Fragment Editor (Bottom-Left) ----
+    # ---- QUADRANT ④: Compact 6-Column Fragment Editor (Bottom-Left) ----
     with bot_left:
-        with st.container(border=True, height=360):
+        with st.container(border=True, height=row2_h):
             kept_cnt = sum(1 for r in cleaned_rows if r.keep)
-            qh1, qh2, qh3 = st.columns([0.44, 0.28, 0.28], vertical_alignment="center")
+            qh1, qh2, qh3 = st.columns([0.44, 0.30, 0.26], vertical_alignment="center")
             with qh1:
                 st.markdown(
-                    f"<div class='ws-panel-title'>碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)} 峰</span></div>",
+                    f"<div class='ws-panel-title'>④ 碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)} 峰</span></div>",
                     unsafe_allow_html=True,
                 )
             with qh2:
@@ -2413,11 +2637,11 @@ def render_four_quadrant_workstation() -> None:
                 if theo_cb_key not in st.session_state:
                     st.session_state[theo_cb_key] = local_theo_val
                 st.checkbox(
-                    "理论m/z",
+                    "本谱理论m/z",
                     key=theo_cb_key,
                     on_change=_cb_theo_toggle,
                     args=(theo_cb_key, local_theo_key),
-                    help="SOP 4.2: 将通过子式验证的碎片与母离子替换为理论精确 m/z",
+                    help="SOP 4.2：仅针对当前谱图将通过子式验证的碎片与母离子替换为理论精确 m/z",
                 )
             with qh3:
                 full_cols = st.checkbox("完整列", value=False, key="q3_full_cols", help="切换精简 6 列 / 完整 14 列诊断视图")
@@ -2468,7 +2692,7 @@ def render_four_quadrant_workstation() -> None:
                     df_peaks,
                     use_container_width=True,
                     hide_index=True,
-                    height=258,
+                    height=q3_tbl_h,
                     disabled=[c for c in df_peaks.columns if c != "入库"],
                     column_config=col_cfg,
                     key=ed_key,
@@ -2478,9 +2702,9 @@ def render_four_quadrant_workstation() -> None:
             else:
                 st.caption("当前 CE 选定位置无有效碎片峰。")
 
-    # ---- QUADRANT ④: Measured vs Public DB Mirror Plot (Bottom-Right) ----
+    # ---- QUADRANT ③: Measured vs Public DB Mirror Plot (Bottom-Right) ----
     with bot_right:
-        with st.container(border=True, height=360):
+        with st.container(border=True, height=row2_h):
             mc1, mc2, mc3, mc4 = st.columns([0.56, 0.14, 0.15, 0.15], vertical_alignment="center")
             ranked_refs = rank_reference_spectra_for_ce(active_scan, ref_spectra, active_ce) if (active_scan and active_ce is not None) else []
             selected_sim = None
@@ -2537,7 +2761,7 @@ def render_four_quadrant_workstation() -> None:
                 mrm_q3_qual=t.mrm_q3_qual,
                 precursor_mz=t.theoretical_precursor_mz or t.method_precursor_mz,
                 ce=active_ce or 0.0,
-                height=296,
+                height=q4_fig_h,
             )
             st.plotly_chart(mirror_fig, use_container_width=True, config={"displayModeBar": "hover"})
 
