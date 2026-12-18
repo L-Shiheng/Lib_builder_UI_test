@@ -1,5 +1,5 @@
 """
-Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.2
+Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.5
 Desktop-grade Single-Screen Four-Quadrant Workstation (Scheme B, tuned for 1920x1200 @ 125%).
 - Pure callback-driven state transitions (ZERO st.rerun() in the workstation -> mathematically impossible to enter rerun loops)
 - Pixel-locked 34px/36px unified button, popover, link_button, selectbox, and segmented_control alignment
@@ -66,7 +66,7 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.4",
+    page_title="岛津高分辨 MS/MS 建库工作台 v2.5",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -128,9 +128,10 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             gap: 0.48rem !important;
         }}
 
-        /* Scientific card containers */
+        /* Scientific card containers (strict border-box so fixed-height rows align to 0px!) */
         div[data-testid="stVerticalBlockBorderWrapper"] {{
-            padding: {"0.44rem 0.56rem" if workstation_mode else "1.05rem 1.25rem"} !important;
+            box-sizing: border-box !important;
+            padding: {"0.42rem 0.56rem" if workstation_mode else "1.05rem 1.25rem"} !important;
             border-radius: 8px !important;
             background-color: #FFFFFF !important;
             border: 1px solid #D4DEE9 !important;
@@ -163,12 +164,17 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
         div[data-testid="stDownloadButton"],
         div[data-testid="stLinkButton"],
         div[data-testid="stPopover"],
-        div[data-testid="stButton"] > div[data-testid="stTooltipHoverTarget"],
-        div[data-testid="stDownloadButton"] > div[data-testid="stTooltipHoverTarget"],
-        div[data-testid="stLinkButton"] > div[data-testid="stTooltipHoverTarget"],
+        div[data-testid="stButton"] > div,
+        div[data-testid="stButton"] > div > div,
+        div[data-testid="stDownloadButton"] > div,
+        div[data-testid="stDownloadButton"] > div > div,
+        div[data-testid="stLinkButton"] > div,
+        div[data-testid="stLinkButton"] > div > div,
         div[data-testid="stPopover"] > div,
-        div[data-testid="stPopover"] div[data-testid="stTooltipHoverTarget"] {{
+        div[data-testid="stPopover"] > div > div,
+        div[data-testid="stTooltipHoverTarget"] {{
             width: 100% !important;
+            flex: 1 1 100% !important;
             margin: 0 !important;
             padding: 0 !important;
             display: flex !important;
@@ -330,14 +336,14 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             line-height: 1.1 !important;
             margin: 0 !important;
         }}
-        /* Override Streamlit BaseWeb checked checkbox fill from red (#FF4B4B) to Shimadzu Navy */
-        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] > span:first-of-type,
-        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] input:checked + span,
-        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] span:has(svg) {{
+        /* Override Streamlit BaseWeb checked checkbox fill from red (#FF4B4B) to Shimadzu Navy
+           Note: In BaseWeb DOM, visual box <span> precedes <input type="checkbox">, so :has(input:checked) is required! */
+        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] > span:first-of-type {{
             border-color: #94A3B8 !important;
+            border-radius: 4px !important;
         }}
+        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"]:has(input:checked) > span:first-of-type,
         div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] input:checked + span,
-        div[data-testid="stCheckbox"] label[data-baseweb="checkbox"] > span:first-of-type:has(svg),
         div[data-testid="stCheckbox"] [aria-checked="true"] {{
             background-color: #1F4E78 !important;
             border-color: #1F4E78 !important;
@@ -373,17 +379,29 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
 
         .ws-meta-bar {{
             display: flex;
-            flex-wrap: wrap;
+            flex-wrap: nowrap;
             align-items: center;
             gap: 5px;
-            padding: 5px 8px;
-            margin: 2px 0 3px 0;
+            height: 30px;
+            box-sizing: border-box;
+            padding: 0 8px;
+            margin: 1px 0 2px 0;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
             border-radius: 6px;
             font-size: 12px;
             color: #334155;
-            line-height: 1.35;
+            white-space: nowrap;
+            overflow: hidden;
+        }}
+        .ws-meta-name {{
+            font-weight: 700;
+            color: #0F172A;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            max-width: 125px;
+            flex-shrink: 1;
         }}
         .ws-panel-title {{
             display: inline-flex;
@@ -2060,7 +2078,7 @@ def render_top_toolbar() -> None:
             c0, c1, c2, c3 = st.columns([5.0, 1.45, 1.45, 1.45], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.4</span> "
+                    "<div class='ws-brand'>岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.5</span> "
                     "<span class='ws-pill ws-pill-slate'>等待导入数据</span></div>",
                     unsafe_allow_html=True,
                 )
@@ -2080,7 +2098,7 @@ def render_top_toolbar() -> None:
         with cols[0]:
             new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
             st.markdown(
-                f"<div class='ws-brand'>HRAM v2.4 <span class='ws-pill ws-pill-green'>{n_conf}/{n_total} 已审</span>{new_badge}</div>",
+                f"<div class='ws-brand'>HRAM v2.5 <span class='ws-pill ws-pill-green'>{n_conf}/{n_total} 已审</span>{new_badge}</div>",
                 unsafe_allow_html=True,
             )
 
@@ -2188,21 +2206,20 @@ def render_four_quadrant_workstation() -> None:
     else:
         cleaned_rows, qc_msg = [], "无通道数据"
 
-    # 37% Left (~555px) | 63% Right (~945px) on 1920x1200 @ 125%
-    col_left, col_right = st.columns([0.395, 0.605])
+    # ==================================================================
+    # TOP ROW (height=294px locked on BOTH Q1 and Q2 -> razor-sharp center crosshair!)
+    # ==================================================================
+    top_left, top_right = st.columns([0.395, 0.605])
 
-    # ==================================================================
-    # LEFT COLUMN: Q1 (Compound Queue) & Q3 (6-Column Fragment Editor)
-    # ==================================================================
-    with col_left:
-        # ---- QUADRANT ①: Compound Queue (5 clean columns, zero clipping) ----
-        with st.container(border=True):
+    # ---- QUADRANT ①: Compound Queue (Top-Left) ----
+    with top_left:
+        with st.container(border=True, height=294):
             n_all = len(targets)
             n_pend = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "pending")
             n_multi = sum(1 for i in range(n_all) if len(st.session_state["candidates_by_target"].get(i, [])) > 1 or targets[i].is_isomer_group)
             n_conf = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "confirmed")
 
-            qf1, qf2 = st.columns([0.76, 0.24], vertical_alignment="center")
+            qf1, qf2 = st.columns([0.74, 0.26], vertical_alignment="center")
             with qf1:
                 _segmented_cb(
                     "筛选",
@@ -2224,6 +2241,7 @@ def render_four_quadrant_workstation() -> None:
             if not filtered_indices:
                 st.success("当前筛选条件下已无待处理条目！")
             else:
+                # Format RT / 峰 / Cos as crisp compact strings -> zero horizontal overflow, zero `None` text!
                 q_rows = []
                 for i in filtered_indices:
                     ti = targets[i]
@@ -2239,119 +2257,35 @@ def render_four_quadrant_workstation() -> None:
                         {
                             "状态": f"{cur_mark}{st_ic}{ti.event_no:02d}",
                             "化合物": name_disp,
-                            "RT": round(sel_sp["apex_rt"], 2) if sel_sp else np.nan,
-                            "峰": len(cands_i),
-                            "Cos": round(sel_sp["best_cosine"], 2) if (sel_sp and n_ref_i > 0) else np.nan,
+                            "RT": f"{sel_sp['apex_rt']:.2f}" if sel_sp else "—",
+                            "峰": str(len(cands_i)),
+                            "Cos": f"{sel_sp['best_cosine']:.2f}" if (sel_sp and n_ref_i > 0) else "—",
                         }
                     )
 
                 df_q = pd.DataFrame(q_rows)
-                df_q["RT"] = pd.to_numeric(df_q["RT"], errors="coerce")
-                df_q["Cos"] = pd.to_numeric(df_q["Cos"], errors="coerce")
-
                 df_key = f"q1_queue_df_v{st.session_state['queue_table_ver']}_{st.session_state['queue_filter']}"
                 _snap_filtered = list(filtered_indices)
                 st.dataframe(
                     df_q,
                     use_container_width=True,
                     hide_index=True,
-                    height=224,
+                    height=230,
                     on_select=lambda _k=df_key, _f=_snap_filtered: _cb_queue_select(_k, _f),
                     selection_mode="single-row",
                     column_config={
                         "状态": st.column_config.TextColumn("状态", width="small"),
                         "化合物": st.column_config.TextColumn("化合物", width="medium"),
-                        "RT": st.column_config.NumberColumn("RT", width="small", format="%.2f"),
-                        "峰": st.column_config.NumberColumn("峰", width="small", format="%d"),
-                        "Cos": st.column_config.NumberColumn("Cos", width="small", format="%.2f"),
+                        "RT": st.column_config.TextColumn("RT", width="small"),
+                        "峰": st.column_config.TextColumn("峰", width="small"),
+                        "Cos": st.column_config.TextColumn("Cos", width="small"),
                     },
                     key=df_key,
                 )
 
-        # ---- QUADRANT ③: Compact 6-Column Fragment Editor ----
-        with st.container(border=True):
-            kept_cnt = sum(1 for r in cleaned_rows if r.keep)
-            qh1, qh2, qh3 = st.columns([0.46, 0.27, 0.27], vertical_alignment="center")
-            with qh1:
-                st.markdown(
-                    f"<div class='ws-panel-title'>碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)} 峰</span></div>",
-                    unsafe_allow_html=True,
-                )
-            with qh2:
-                theo_cb_key = f"q3_theo_cb_{t_idx}_{active_ce}"
-                if theo_cb_key not in st.session_state:
-                    st.session_state[theo_cb_key] = local_theo_val
-                st.checkbox(
-                    "理论m/z",
-                    key=theo_cb_key,
-                    on_change=_cb_theo_toggle,
-                    args=(theo_cb_key, local_theo_key),
-                    help="SOP 4.2: 将通过子式验证的碎片与母离子替换为理论精确 m/z",
-                )
-            with qh3:
-                full_cols = st.checkbox("完整列", value=False, key="q3_full_cols", help="切换精简 6 列 / 完整 14 列诊断视图")
-
-            prec_disp = t.theoretical_precursor_mz or t.method_precursor_mz
-            qc_cls = "ws-pill-amber" if ("弱信号" in qc_msg or "饱和" in qc_msg) else "ws-pill-green"
-            qc_short = f"BPI {active_scan.bpi:,.0f}" if active_scan is not None else "无信号"
-            iso_chip = "<span class='ws-pill ws-pill-amber'>异构体</span>" if t.is_isomer_group else ""
-            mass_chip = "<span class='ws-pill ws-pill-red'>质量偏</span>" if not t.mass_check_ok else ""
-            cas_chip = f"<span class='ws-pill ws-pill-slate'>CAS:{t.cas}</span>" if t.cas else "<span class='ws-pill ws-pill-amber'>无CAS</span>"
-            st.markdown(
-                f"<div class='ws-meta-bar'>"
-                f"<b>{t.cn_name or t.raw_method_name}</b>"
-                f"<span class='ws-pill ws-pill-purple'>{t.formula or '无分子式'}</span>"
-                f"<span class='ws-pill ws-pill-slate'>{prec_disp:.4f} {t.adduct}</span>"
-                f"{cas_chip}"
-                f"<span class='ws-pill {qc_cls}'>{qc_short}</span>"
-                f"{iso_chip}{mass_chip}"
-                f"</div>",
-                unsafe_allow_html=True,
-            )
-
-            if cleaned_rows and active_scan is not None:
-                if full_cols:
-                    df_peaks = cleaned_rows_to_dataframe(cleaned_rows)
-                    col_cfg = {
-                        "入库": st.column_config.CheckboxColumn("入库", width="small"),
-                        "实测 m/z": st.column_config.NumberColumn(format="%.4f"),
-                        "理论 m/z": st.column_config.NumberColumn(format="%.4f"),
-                        "导出 m/z": st.column_config.NumberColumn(format="%.4f"),
-                        "相对强度(%)": st.column_config.NumberColumn(format="%.1f%%"),
-                    }
-                else:
-                    df_peaks = cleaned_rows_to_compact_dataframe(cleaned_rows)
-                    col_cfg = {
-                        "入库": st.column_config.CheckboxColumn("入库", width="small"),
-                        "m/z": st.column_config.NumberColumn("m/z", width="small", format="%.4f"),
-                        "强度%": st.column_config.NumberColumn("强度%", width="small", format="%.1f"),
-                        "库/M": st.column_config.TextColumn("库", width="small"),
-                        "子分子式": st.column_config.TextColumn("子分子式", width="small"),
-                        "标签": st.column_config.TextColumn("标签", width="small"),
-                    }
-
-                ed_key = f"q3_ed_{t_idx}_{active_ce}_{active_scan.scan_num}_{local_theo_val}_{full_cols}_v{st.session_state['editor_ver']}"
-                measured_mzs_snap = [r.measured_mz for r in cleaned_rows]
-                st.data_editor(
-                    df_peaks,
-                    use_container_width=True,
-                    hide_index=True,
-                    height=248,
-                    disabled=[c for c in df_peaks.columns if c != "入库"],
-                    column_config=col_cfg,
-                    key=ed_key,
-                    on_change=_cb_peaks_edited,
-                    args=(ed_key, t_idx, active_ce, active_scan.scan_num, measured_mzs_snap),
-                )
-            else:
-                st.caption("当前 CE 选定位置无有效碎片峰。")
-
-    # ==================================================================
-    # RIGHT COLUMN: Q2 (Multi-CE Chrom) & Q4 (Mirror Plot)
-    # ==================================================================
-    with col_right:
-        # ---- QUADRANT ②: Multi-CE Overlay Chromatogram ----
-        with st.container(border=True):
+    # ---- QUADRANT ②: Multi-CE Overlay Chromatogram (Top-Right) ----
+    with top_right:
+        with st.container(border=True, height=294):
             if not ce_traces:
                 st.error("当前上传的 mzML 文件中未找到匹配该事件前体离子的扫描通道。")
             else:
@@ -2369,7 +2303,6 @@ def render_four_quadrant_workstation() -> None:
                         mrm_s = " MRM" if sp["mrm_hits"] else ""
                         return f"{star}P{pid} {sp['apex_rt']:.2f}m{db_s}{mrm_s}"
 
-                    # Compact label column [0.075, 0.925] -> eliminates dead gap before pills!
                     pk_bar_l, pk_bar_r = st.columns([0.075, 0.925], vertical_alignment="center")
                     with pk_bar_l:
                         st.markdown("<div class='ws-panel-title'>候选峰</div>", unsafe_allow_html=True)
@@ -2386,9 +2319,8 @@ def render_four_quadrant_workstation() -> None:
                             args=(t_idx, pk_seg_key),
                         )
 
-                # Row 2 aligned directly under Row 1 (CE label + CE pills + crisp right-packed Scan stepper)
                 r2_c0, r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns(
-                    [0.075, 0.355, 0.052, 0.366, 0.052, 0.100], vertical_alignment="center"
+                    [0.075, 0.345, 0.055, 0.365, 0.055, 0.105], vertical_alignment="center"
                 )
                 with r2_c0:
                     st.markdown("<div class='ws-panel-title'>能量</div>", unsafe_allow_html=True)
@@ -2457,12 +2389,98 @@ def render_four_quadrant_workstation() -> None:
                     ref_rt=t.ref_rt,
                     rt_start=t.rt_start,
                     rt_end=t.rt_end,
-                    height=195,
+                    height=192,
                 )
                 st.plotly_chart(chrom_fig, use_container_width=True, config={"displayModeBar": False})
 
-        # ---- QUADRANT ④: Measured vs Public DB Mirror Plot ----
-        with st.container(border=True):
+    # ==================================================================
+    # BOTTOM ROW (height=360px locked on BOTH Q3 and Q4 -> flush bottom border!)
+    # ==================================================================
+    bot_left, bot_right = st.columns([0.395, 0.605])
+
+    # ---- QUADRANT ③: Compact 6-Column Fragment Editor (Bottom-Left) ----
+    with bot_left:
+        with st.container(border=True, height=360):
+            kept_cnt = sum(1 for r in cleaned_rows if r.keep)
+            qh1, qh2, qh3 = st.columns([0.44, 0.28, 0.28], vertical_alignment="center")
+            with qh1:
+                st.markdown(
+                    f"<div class='ws-panel-title'>碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)} 峰</span></div>",
+                    unsafe_allow_html=True,
+                )
+            with qh2:
+                theo_cb_key = f"q3_theo_cb_{t_idx}_{active_ce}"
+                if theo_cb_key not in st.session_state:
+                    st.session_state[theo_cb_key] = local_theo_val
+                st.checkbox(
+                    "理论m/z",
+                    key=theo_cb_key,
+                    on_change=_cb_theo_toggle,
+                    args=(theo_cb_key, local_theo_key),
+                    help="SOP 4.2: 将通过子式验证的碎片与母离子替换为理论精确 m/z",
+                )
+            with qh3:
+                full_cols = st.checkbox("完整列", value=False, key="q3_full_cols", help="切换精简 6 列 / 完整 14 列诊断视图")
+
+            prec_disp = t.theoretical_precursor_mz or t.method_precursor_mz
+            qc_cls = "ws-pill-amber" if ("弱信号" in qc_msg or "饱和" in qc_msg) else "ws-pill-green"
+            qc_short = f"BPI {active_scan.bpi:,.0f}" if active_scan is not None else "无信号"
+            iso_chip = "<span class='ws-pill ws-pill-amber'>异构</span>" if t.is_isomer_group else ""
+            mass_chip = "<span class='ws-pill ws-pill-red'>质量偏</span>" if not t.mass_check_ok else ""
+            cas_chip = f"<span class='ws-pill ws-pill-slate'>CAS:{t.cas}</span>" if t.cas else "<span class='ws-pill ws-pill-amber'>无CAS</span>"
+            cn_disp = t.cn_name or t.raw_method_name
+            st.markdown(
+                f"<div class='ws-meta-bar' title='{cn_disp} | {t.formula} | {prec_disp:.4f} {t.adduct}'>"
+                f"<span class='ws-meta-name'>{cn_disp}</span>"
+                f"<span class='ws-pill ws-pill-purple'>{t.formula or '无分子式'}</span>"
+                f"<span class='ws-pill ws-pill-slate'>{prec_disp:.4f} {t.adduct}</span>"
+                f"{cas_chip}"
+                f"<span class='ws-pill {qc_cls}'>{qc_short}</span>"
+                f"{iso_chip}{mass_chip}"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+            if cleaned_rows and active_scan is not None:
+                if full_cols:
+                    df_peaks = cleaned_rows_to_dataframe(cleaned_rows)
+                    col_cfg = {
+                        "入库": st.column_config.CheckboxColumn("入库", width="small"),
+                        "实测 m/z": st.column_config.NumberColumn(format="%.4f"),
+                        "理论 m/z": st.column_config.NumberColumn(format="%.4f"),
+                        "导出 m/z": st.column_config.NumberColumn(format="%.4f"),
+                        "相对强度(%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    }
+                else:
+                    df_peaks = cleaned_rows_to_compact_dataframe(cleaned_rows)
+                    col_cfg = {
+                        "入库": st.column_config.CheckboxColumn("入库", width="small"),
+                        "m/z": st.column_config.NumberColumn("m/z", width="small", format="%.4f"),
+                        "强度%": st.column_config.NumberColumn("强度%", width="small", format="%.1f"),
+                        "库/M": st.column_config.TextColumn("库", width="small"),
+                        "子分子式": st.column_config.TextColumn("子分子式", width="small"),
+                        "标签": st.column_config.TextColumn("标签", width="small"),
+                    }
+
+                ed_key = f"q3_ed_{t_idx}_{active_ce}_{active_scan.scan_num}_{local_theo_val}_{full_cols}_v{st.session_state['editor_ver']}"
+                measured_mzs_snap = [r.measured_mz for r in cleaned_rows]
+                st.data_editor(
+                    df_peaks,
+                    use_container_width=True,
+                    hide_index=True,
+                    height=258,
+                    disabled=[c for c in df_peaks.columns if c != "入库"],
+                    column_config=col_cfg,
+                    key=ed_key,
+                    on_change=_cb_peaks_edited,
+                    args=(ed_key, t_idx, active_ce, active_scan.scan_num, measured_mzs_snap),
+                )
+            else:
+                st.caption("当前 CE 选定位置无有效碎片峰。")
+
+    # ---- QUADRANT ④: Measured vs Public DB Mirror Plot (Bottom-Right) ----
+    with bot_right:
+        with st.container(border=True, height=360):
             mc1, mc2, mc3, mc4 = st.columns([0.56, 0.14, 0.15, 0.15], vertical_alignment="center")
             ranked_refs = rank_reference_spectra_for_ce(active_scan, ref_spectra, active_ce) if (active_scan and active_ce is not None) else []
             selected_sim = None
@@ -2519,7 +2537,7 @@ def render_four_quadrant_workstation() -> None:
                 mrm_q3_qual=t.mrm_q3_qual,
                 precursor_mz=t.theoretical_precursor_mz or t.method_precursor_mz,
                 ce=active_ce or 0.0,
-                height=286,
+                height=296,
             )
             st.plotly_chart(mirror_fig, use_container_width=True, config={"displayModeBar": "hover"})
 
