@@ -1,5 +1,5 @@
 """
-Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.9
+Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v3.0
 Desktop-grade Single-Screen Four-Quadrant Workstation (Scheme B, tuned for 1920x1200 @ 125%).
 - Pure callback-driven state transitions (ZERO st.rerun() in the workstation -> mathematically impossible to enter rerun loops)
 - Pixel-locked 34px/36px unified button, popover, link_button, selectbox, and segmented_control alignment
@@ -54,6 +54,15 @@ from core.shimadzu_export import (
     format_compound_name,
     normalize_windows_folder,
 )
+from core.vault import (
+    DEFAULT_PUBLIC_MOL_FOLDER,
+    build_blank_master_template_xlsx,
+    encode_master_df_to_secrets_toml,
+    get_admin_default_mol_folder,
+    has_admin_vault_configured,
+    load_private_master_from_secrets,
+    verify_admin_password,
+)
 from core.spectrum_cleaner import (
     CleanedPeakRow,
     CleaningConfig,
@@ -66,14 +75,14 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.9",
+    page_title="岛津高分辨 MS/MS 建库工作台 v3.0",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
-DEFAULT_MASTER_PATH = os.path.join(os.path.dirname(__file__), "data", "暴露组学标准品总表_标准化版.xlsx")
-DEFAULT_MOL_FOLDER = r"D:\OneDrive - SHIMADZU\MOL"
+DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+DEFAULT_MOL_FOLDER = DEFAULT_PUBLIC_MOL_FOLDER
 
 
 # ==============================================================================
@@ -494,7 +503,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             color: #64748B;
             line-height: 1.4;
         }}
-        /* v2.9 Stepper indicator & collapsible 28px guidance banner */
+        /* v3.0 Stepper indicator & collapsible 28px guidance banner */
         .ws-step-chip {{
             display: inline-flex;
             align-items: center;
@@ -638,6 +647,11 @@ def cached_bundled_msp(data_dir: str) -> Tuple[List[ReferenceSpectrum], List[str
     return load_bundled_msp_folder(data_dir)
 
 
+@st.cache_data(show_spinner=False)
+def cached_blank_template_xlsx() -> bytes:
+    return build_blank_master_template_xlsx()
+
+
 def cached_pubchem(en_name: str, expected_mass: Optional[float], force_refresh: bool = False):
     cache = st.session_state.setdefault("pubchem_ok_cache", {})
     key = (str(en_name or "").strip().lower(), round(expected_mass, 3) if expected_mass is not None else None)
@@ -708,6 +722,11 @@ def init_state() -> None:
         "editor_ver": 0,
         "last_status_toast": "",
         "show_guide_banner": True,
+        "admin_unlocked": False,
+        "master_source": "none",  # "none" | "uploaded" | "secrets"
+        "admin_auth_msg": "",
+        "admin_auth_ok": False,
+        "generated_secrets_toml": "",
         "db_batch_summary": "",
         "db_batch_warn": "",
         "db_batch_diag": "",
@@ -757,12 +776,9 @@ def init_state() -> None:
         if k not in st.session_state:
             st.session_state[k] = v
 
-    if st.session_state["master_df"] is None and os.path.exists(DEFAULT_MASTER_PATH):
-        st.session_state["master_df"] = load_master_table(DEFAULT_MASTER_PATH)
-
+    # v3.0 Privacy Guarantee: Do NOT auto-load any private Master Table for unauthenticated sessions!
     if "bundled_msp_loaded" not in st.session_state:
-        data_dir = os.path.dirname(DEFAULT_MASTER_PATH)
-        b_sps, b_names = cached_bundled_msp(data_dir)
+        b_sps, b_names = cached_bundled_msp(DATA_DIR)
         st.session_state["bundled_msp"] = b_sps
         st.session_state["bundled_msp_names"] = b_names
         if b_sps and not st.session_state["local_msp"]:
@@ -1282,6 +1298,84 @@ def _cb_hide_guide() -> None:
     st.session_state["show_guide_banner"] = False
 
 
+def _cb_unlock_admin(pwd_key: str) -> None:
+    pwd = str(st.session_state.get(pwd_key, "") or "")
+    ok, msg = verify_admin_password(pwd)
+    # Clear password box immediately after checking
+    st.session_state[pwd_key] = ""
+    if not ok:
+        st.session_state["admin_auth_ok"] = False
+        st.session_state["admin_auth_msg"] = msg
+        return
+    df_priv, load_msg = load_private_master_from_secrets()
+    if df_priv is None:
+        st.session_state["admin_auth_ok"] = False
+        st.session_state["admin_auth_msg"] = load_msg
+        return
+    st.session_state["admin_unlocked"] = True
+    st.session_state["master_df"] = df_priv
+    st.session_state["master_source"] = "secrets"
+    st.session_state["mol_folder_path"] = get_admin_default_mol_folder()
+    st.session_state["admin_auth_ok"] = True
+    st.session_state["admin_auth_msg"] = load_msg
+    st.session_state["last_status_toast"] = f"🔓 {load_msg}"
+
+
+def _cb_lock_admin() -> None:
+    st.session_state["admin_unlocked"] = False
+    st.session_state["admin_auth_ok"] = False
+    st.session_state["admin_auth_msg"] = ""
+    st.session_state["generated_secrets_toml"] = ""
+    st.session_state["master_mol_zip_bytes"] = None
+    st.session_state["master_mol_msg"] = ""
+    if st.session_state.get("master_source") == "secrets":
+        st.session_state["master_df"] = None
+        st.session_state["master_source"] = "none"
+        st.session_state["mol_folder_path"] = DEFAULT_PUBLIC_MOL_FOLDER
+    st.session_state["last_status_toast"] = "🔒 已锁定并清除当前会话中的私有总表"
+
+
+def _render_admin_vault_controls(prefix: str, show_open_master_btn: bool = False) -> None:
+    """Reusable Admin Private Master Table unlock/lock UI (pure callback-driven, zero st.rerun())."""
+    if st.session_state.get("admin_unlocked"):
+        n_rows = len(st.session_state["master_df"]) if st.session_state.get("master_df") is not None else 0
+        st.success(f"🔓 管理员私有库已解锁（当前载入 {n_rows} 条标准品）")
+        if show_open_master_btn:
+            if st.button(":material/library_books: 打开总表 / MOL 维护", use_container_width=True, key=f"{prefix}_open_master"):
+                open_export_dialog()
+        st.button(
+            ":material/lock: 锁定并退出私有模式",
+            use_container_width=True,
+            key=f"{prefix}_lock_btn",
+            on_click=_cb_lock_admin,
+            help="立即清除当前会话内存中的私有总表并恢复通用访客模式",
+        )
+    else:
+        st.markdown("**🔐 管理员私有总表解锁**")
+        if not has_admin_vault_configured():
+            st.caption("后台尚未配置 `ADMIN_PASSWORD` 与 `MASTER_TABLE_CSV_GZ_B64`（请在 Streamlit Cloud → App settings → Secrets 中配置）。")
+        else:
+            st.caption("普通用户无需解锁，直接上传自己的总表或留空解析即可。管理员输入口令可一键载入后台加密存放的私有标准品总表。")
+        pwd_key = f"{prefix}_admin_pwd"
+        st.text_input(
+            "管理员口令",
+            type="password",
+            placeholder="请输入管理员口令...",
+            label_visibility="collapsed",
+            key=pwd_key,
+        )
+        st.button(
+            ":material/lock_open: 解锁并载入私有总表",
+            type="primary",
+            use_container_width=True,
+            key=f"{prefix}_unlock_btn",
+            on_click=_cb_unlock_admin,
+            args=(pwd_key,),
+        )
+        if st.session_state.get("admin_auth_msg") and not st.session_state.get("admin_auth_ok"):
+            st.error(st.session_state["admin_auth_msg"])
+
+
 def _cb_auto_confirm() -> None:
     n_ac = run_auto_confirm_high_confidence()
     st.session_state["last_status_toast"] = f"已自动确认 {n_ac} 条高置信度单峰条目"
@@ -1415,22 +1509,44 @@ def render_import_panel(in_dialog: bool = False) -> None:
         )
 
     with c2:
-        st.markdown("**② 标准品总表与本地参考谱（可选，留空直接用内置表）**")
+        st.markdown("**② 标准品总表与本地参考谱（可选）**")
         master_upload = st.file_uploader(
-            "上传自定义标准品总表（留空默认使用内置 180 条标准总表）",
+            "上传您的标准品总表（支持 `.xlsx` / `.csv`；留空亦可直接解析并在工作台联网补全）",
             type=["xlsx", "xls", "csv"],
             key="dlg_master_up" if in_dialog else "wel_master_up",
+            help="您上传的总表仅保存在当前浏览器临时会话内存中，关闭页面即销毁，不会与其他用户共享。",
         )
         if master_upload is not None:
             try:
                 st.session_state["master_df"] = load_master_table(master_upload)
-                st.success(f"已加载自定义总表：{len(st.session_state['master_df'])} 条")
+                st.session_state["master_source"] = "uploaded"
+                st.success(f"已加载您上传的总表：{len(st.session_state['master_df'])} 条（仅当前会话有效）")
             except Exception as e:
                 st.error(f"总表解析失败：{e}")
-        elif st.session_state["master_df"] is not None:
+        elif st.session_state.get("master_df") is not None:
+            src_tag = st.session_state.get("master_source", "uploaded")
+            if src_tag == "secrets":
+                st.markdown(
+                    f"<div class='ws-info-chip' style='background:#ECFDF5;border-color:#A7F3D0;color:#065F46;'>🔓 <span>已载入管理员私有总表：<b>{len(st.session_state['master_df'])}</b> 条标准品（仅当前会话可见）</span></div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    f"<div class='ws-info-chip'>✅ <span>已加载个人标准品总表：<b>{len(st.session_state['master_df'])}</b> 条（仅当前会话有效）</span></div>",
+                    unsafe_allow_html=True,
+                )
+        else:
             st.markdown(
-                f"<div class='ws-info-chip'>✅ <span>内置标准化总表已就绪：<b>{len(st.session_state['master_df'])}</b> 条暴露组标准品（含新增化合物也可自动识别）</span></div>",
+                "<div class='ws-info-chip' style='background:#F8FAFC;border-color:#E2E8F0;color:#475569;'>🛡️ <span>通用模式：未载入私有总表（可上传自己的总表，或留空直接解析）</span></div>",
                 unsafe_allow_html=True,
+            )
+            st.download_button(
+                ":material/description: 下载标准总表空白模板 (.xlsx，含 2 条公开示例)",
+                data=cached_blank_template_xlsx(),
+                file_name="标准品总表模板_MasterTemplate.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="dlg_dl_tpl" if in_dialog else "wel_dl_tpl",
             )
 
         msp_uploads = st.file_uploader(
@@ -1605,6 +1721,10 @@ def render_import_panel(in_dialog: bool = False) -> None:
                 st.session_state["cleaned_rows_cache"] = {}
                 st.success("已保存！可点击上方「仅重新联网补全当前批次公库」拉取 CAS 与公库参考谱。")
 
+    if in_dialog:
+        with st.expander("🔐 管理员私有总表解锁 / 锁定", expanded=False):
+            _render_admin_vault_controls(prefix="dlg_imp", show_open_master_btn=False)
+
 
 # ==============================================================================
 # Modal Dialogs (@st.dialog)
@@ -1691,12 +1811,12 @@ def open_overview_dialog() -> None:
 def open_export_dialog() -> None:
     cfg = get_cleaning_config()
     dt_export, dt_presets, dt_master = st.tabs(
-        ["📦 导出岛津 CSV 与 MOL 增量", "📋 导出元数据预设", "📚 180 条总表与 MOL 初始化"]
+        ["📦 导出岛津 CSV 与 MOL 增量", "📋 导出元数据预设", "📚 总表与 MOL 管理"]
     )
 
     with dt_export:
         if not st.session_state["data_ready"] or not st.session_state["targets"]:
-            st.info("尚未解析 mzML 数据。如需先批量补全总表或初始化全部 180 个 `.mol` 文件，请切换到右侧「📚 180 条总表与 MOL 初始化」标签。")
+            st.info("尚未解析 mzML 数据。如需维护总表、下载空白模板或解锁管理员私有总表，请切换到右侧「📚 总表与 MOL 管理」标签。")
         else:
             ec1, ec2, ec3 = st.columns([1.3, 1.2, 1.1])
             with ec1:
@@ -1835,8 +1955,19 @@ def open_export_dialog() -> None:
                             use_container_width=True,
                         )
                 with nc3:
-                    if st.button("➕ 追加新增化合物到总表", use_container_width=True, key="dlg_append_master"):
+                    btn_app_lbl = "➕ 追加新增化合物到总表" if st.session_state.get("master_df") is not None else "➕ 以本批次新建个人总表"
+                    if st.button(btn_app_lbl, use_container_width=True, key="dlg_append_master"):
                         mdf = st.session_state.get("master_df")
+                        if mdf is None:
+                            mdf = pd.DataFrame(
+                                columns=[
+                                    "化合物ID", "原始方法表名称", "标准中文名", "英文名", "分类", "极性",
+                                    "分子式", "理论单同位素分子量", "默认加合离子", "理论前体_m/z",
+                                    "参考RT(min)", "原MRM_定量Q3", "原MRM_定性Q3",
+                                    "CAS号", "SMILES", "InChI", "InChIKey", "结构式文件名",
+                                ]
+                            )
+                            st.session_state["master_source"] = "uploaded"
                         if mdf is not None:
                             existing_ids = [int(m.group(1)) for s in mdf["化合物ID"].astype(str) for m in [re.search(r"(\d+)$", s)] if m]
                             next_num = (max(existing_ids) + 1) if existing_ids else (len(mdf) + 1)
@@ -1875,7 +2006,7 @@ def open_export_dialog() -> None:
                                 appended_rows.append(nr)
                             if appended_rows:
                                 st.session_state["master_df"] = pd.concat([mdf, pd.DataFrame(appended_rows)], ignore_index=True)
-                                st.success(f"已追加 {len(appended_rows)} 条至总表，请到右侧「总表与 MOL 初始化」下载保存！")
+                                st.success(f"已写入 {len(appended_rows)} 条至总表，请到右侧「📚 总表与 MOL 管理」下载保存或生成最新 Secrets 密文！")
 
             export_records: List[ExportRecord] = []
             mol_files_for_zip: Dict[str, str] = {}
@@ -2048,8 +2179,23 @@ def open_export_dialog() -> None:
 
     with dt_master:
         master_df = st.session_state.get("master_df")
+        master_src = st.session_state.get("master_source", "none")
+
         if master_df is None:
-            st.warning("未加载标准品总表。")
+            st.info(
+                "当前为**通用模式**（未加载标准品总表）。普通用户可下载下方标准空白模板整理自己的化合物清单并在「① 导入」中上传；"
+                "所有上传文件仅在当前会话临时生效，彼此隔离。"
+            )
+            st.download_button(
+                ":material/description: 下载标准总表空白模板 (.xlsx，含 2 条公开示例)",
+                data=cached_blank_template_xlsx(),
+                file_name="标准品总表模板_MasterTemplate.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="dlg_exp_dl_tpl",
+            )
+            st.divider()
+            _render_admin_vault_controls(prefix="dlg_exp", show_open_master_btn=False)
         else:
             if "结构式文件名" not in master_df.columns:
                 master_df["结构式文件名"] = ""
@@ -2065,14 +2211,15 @@ def open_export_dialog() -> None:
             missing_cas = int((master_df["CAS号"].astype(str).str.strip() == "").sum())
             missing_ik = int((master_df["InChIKey"].astype(str).str.strip() == "").sum())
             init_folder = st.session_state.get("mol_folder_path", DEFAULT_MOL_FOLDER)
+            src_label = "🔓 管理员私有总表（来自 Secrets）" if master_src == "secrets" else "📄 当前会话上传的个人总表"
             st.info(
-                f"当前总表共 **{len(master_df)}** 条 | 缺失 CAS：{missing_cas} 条 | 缺失 InChIKey：{missing_ik} 条 | "
+                f"{src_label} | 共 **{len(master_df)}** 条 | 缺失 CAS：{missing_cas} 条 | 缺失 InChIKey：{missing_ik} 条 | "
                 f"固定 MOL 目录：`{normalize_windows_folder(init_folder)}`"
             )
 
             mc1, mc2, mc3 = st.columns(3, vertical_alignment="center")
             with mc1:
-                if st.button("🔍 ① 批量补全总表 CAS / SMILES", use_container_width=True, key="dlg_fill_master"):
+                if st.button(":material/search: ① 批量补全 CAS / SMILES", use_container_width=True, key="dlg_fill_master"):
                     prog = st.progress(0.0, text="正在通过 PubChem 批量补全总表...")
                     ok_cnt = 0
                     for idx_m, row_m in master_df.iterrows():
@@ -2095,9 +2242,10 @@ def open_export_dialog() -> None:
                         prog.progress((idx_m + 1) / len(master_df), text=f"[{idx_m+1}/{len(master_df)}] {en}")
                     prog.empty()
                     st.session_state["master_df"] = master_df
-                    st.success(f"总表补全完成！本次补齐 {ok_cnt} 条，请点右侧下载最新版总表并覆盖仓库 `data/` 文件。")
+                    st.session_state["generated_secrets_toml"] = ""
+                    st.success(f"总表补全完成！本次补齐 {ok_cnt} 条，请点击右侧下载保存或展开下方生成最新 Secrets 密文。")
             with mc2:
-                if st.button(f"🧬 ② 生成全套 {len(master_df)} 种 .mol", use_container_width=True, key="dlg_gen_all_mol"):
+                if st.button(f":material/science: ② 生成全套 {len(master_df)} 种 .mol", use_container_width=True, key="dlg_gen_all_mol"):
                     prog = st.progress(0.0, text="正在生成全套 .mol 二维结构式...")
                     mol_cache_all: Dict[str, Dict[str, str]] = st.session_state["mol_cache"]
                     all_mols: Dict[str, str] = {}
@@ -2126,7 +2274,7 @@ def open_export_dialog() -> None:
                     prog.empty()
                     if all_mols:
                         st.session_state["master_mol_zip_bytes"] = build_mol_only_zip(
-                            all_mols, target_folder=init_folder, pack_title=f"暴露组学总表全套 .mol 初始化包（{len(all_mols)} 个）"
+                            all_mols, target_folder=init_folder, pack_title=f"标准品总表全套 .mol 初始化包（{len(all_mols)} 个）"
                         )
                         msg = f"已生成 {len(all_mols)} 个独立 .mol 文件！"
                         if failed_list:
@@ -2137,9 +2285,9 @@ def open_export_dialog() -> None:
                 with pd.ExcelWriter(out_bio, engine="openpyxl") as writer:
                     master_df.to_excel(writer, sheet_name="标准品总表_Master", index=False)
                 st.download_button(
-                    "💾 ③ 下载最新版总表 (.xlsx)",
+                    ":material/download: ③ 下载最新版总表 (.xlsx)",
                     data=out_bio.getvalue(),
-                    file_name=f"暴露组学标准品总表_标准化版_{datetime.datetime.now().strftime('%Y%m%d')}.xlsx",
+                    file_name=f"标准品总表_补全版_{datetime.datetime.now().strftime('%Y%m%d')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     use_container_width=True,
                 )
@@ -2148,12 +2296,42 @@ def open_export_dialog() -> None:
                 st.success(st.session_state["master_mol_msg"])
             if st.session_state.get("master_mol_zip_bytes"):
                 st.download_button(
-                    f"📦 下载全套 .mol 初始化包 (.zip) → 直接解压至 {normalize_windows_folder(init_folder)}",
+                    f":material/folder_zip: 下载全套 .mol 初始化包 (.zip) → 直接解压至 {normalize_windows_folder(init_folder)}",
                     data=st.session_state["master_mol_zip_bytes"],
-                    file_name=f"Exposomics_MOL_All_{datetime.datetime.now().strftime('%Y%m%d')}.zip",
+                    file_name=f"HRAM_MOL_All_{datetime.datetime.now().strftime('%Y%m%d')}.zip",
                     mime="application/zip",
                     type="primary",
                     use_container_width=True,
+                )
+
+            # Admin-only Secrets sync helper (so updating Streamlit Secrets after enriching/adding compounds takes 1 click!)
+            if st.session_state.get("admin_unlocked"):
+                st.divider()
+                with st.expander("🔐 ④ 同步更新至 Streamlit Cloud Secrets（修改/追加总表后一键生成新密文）", expanded=False):
+                    sc1, sc2 = st.columns([1.4, 1.2], vertical_alignment="center")
+                    with sc1:
+                        if st.button(":material/key: 生成最新总表的 Secrets 密文片段", use_container_width=True, key="dlg_gen_secrets"):
+                            st.session_state["generated_secrets_toml"] = encode_master_df_to_secrets_toml(
+                                df=master_df,
+                                password_plain="保持你当前使用的口令不变",
+                                admin_mol_folder=init_folder,
+                            )
+                    with sc2:
+                        if st.session_state.get("generated_secrets_toml"):
+                            st.download_button(
+                                ":material/download: 下载 secrets_update.toml",
+                                data=st.session_state["generated_secrets_toml"].encode("utf-8"),
+                                file_name=f"secrets_update_{datetime.datetime.now().strftime('%Y%m%d')}.toml",
+                                mime="text/plain",
+                                use_container_width=True,
+                            )
+                    if st.session_state.get("generated_secrets_toml"):
+                        st.caption("请将下方 `MASTER_TABLE_CSV_GZ_B64` 整段粘贴覆盖 Streamlit Cloud → App settings → Secrets 中的对应字段（切勿上传至 GitHub）：")
+                        st.code(st.session_state["generated_secrets_toml"], language="toml")
+                st.button(
+                    ":material/lock: 锁定并退出管理员私有模式",
+                    key="dlg_exp_lock_btn",
+                    on_click=_cb_lock_admin,
                 )
 
 
@@ -2211,7 +2389,7 @@ def render_top_toolbar() -> None:
             c0, c1, c2, c3, c4, c5 = st.columns([2.25, 1.15, 1.15, 1.15, 1.05, 1.15], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v2.9</span></div>",
+                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v3.0</span></div>",
                     unsafe_allow_html=True,
                 )
             with c1:
@@ -2224,8 +2402,9 @@ def render_top_toolbar() -> None:
                 with st.popover(":material/tune: 参数", use_container_width=True):
                     _render_settings_popover_body()
             with c5:
-                if st.button(":material/library_books: 总表/MOL", use_container_width=True, key="tb_wel_export", help="维护固定 180 条总表或一次性初始化本地 MOL 目录"):
-                    open_export_dialog()
+                vault_lbl = ":material/lock_open: 私有库" if st.session_state.get("admin_unlocked") else ":material/lock: 私有库"
+                with st.popover(vault_lbl, use_container_width=True):
+                    _render_admin_vault_controls(prefix="tb_wel", show_open_master_btn=True)
             return
 
         # Active Workstation Toolbar:
@@ -2237,8 +2416,9 @@ def render_top_toolbar() -> None:
         )
 
         with cols[0]:
+            priv_badge = " <span class='ws-pill ws-pill-green' title='管理员私有总表已解锁'>私有</span>" if st.session_state.get("admin_unlocked") else ""
             new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
-            st.markdown(f"<div class='ws-brand'>HRAM{new_badge}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='ws-brand'>HRAM{priv_badge}{new_badge}</div>", unsafe_allow_html=True)
 
         # Zone 1: 3-Step Main Workflow
         with cols[1]:

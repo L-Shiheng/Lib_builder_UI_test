@@ -79,10 +79,14 @@ def load_master_table(file_or_path) -> pd.DataFrame:
                 sheet = "标准品总表_Master" if "标准品总表_Master" in xls.sheet_names else xls.sheet_names[0]
                 df = pd.read_excel(file_or_path, sheet_name=sheet)
         else:
-            bio = io.BytesIO(file_or_path)
-            xls = pd.ExcelFile(bio)
-            sheet = "标准品总表_Master" if "标准品总表_Master" in xls.sheet_names else xls.sheet_names[0]
-            df = pd.read_excel(io.BytesIO(file_or_path), sheet_name=sheet)
+            # Auto-detect Excel zip magic header (PK\x03\x04) vs UTF-8 CSV bytes
+            if file_or_path[:4] == b"PK\x03\x04":
+                bio = io.BytesIO(file_or_path)
+                xls = pd.ExcelFile(bio)
+                sheet = "标准品总表_Master" if "标准品总表_Master" in xls.sheet_names else xls.sheet_names[0]
+                df = pd.read_excel(io.BytesIO(file_or_path), sheet_name=sheet)
+            else:
+                df = pd.read_csv(io.BytesIO(file_or_path), encoding="utf-8-sig")
     else:
         fname = getattr(file_or_path, "name", "")
         raw = file_or_path.getvalue() if hasattr(file_or_path, "getvalue") else file_or_path.read()
@@ -305,12 +309,19 @@ def align_method_with_master(
                 )
             )
         else:
+            # If user's method table already uses ASCII English compound names (e.g., Caffeine),
+            # populate en_name automatically so PubChem & MassBank/MoNA work out-of-the-box without a master table!
+            auto_en = ""
+            cand_en = cn_guess or raw_name
+            if cand_en and re.fullmatch(r"[A-Za-z0-9\s\-(),.'\[\]/+]+", cand_en) and any(ch.isalpha() for ch in cand_en):
+                if not cand_en.lower().startswith(("unknown_", "precursor_")):
+                    auto_en = cand_en
             targets.append(
                 TargetEvent(
                     event_no=ev_no,
                     raw_method_name=raw_name,
                     cn_name=cn_guess,
-                    en_name="",
+                    en_name=auto_en,
                     category=cat_guess,
                     polarity=pol,
                     method_precursor_mz=prec_mz,
