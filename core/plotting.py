@@ -1,4 +1,4 @@
-"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.6)."""
+"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.8)."""
 
 from __future__ import annotations
 
@@ -310,13 +310,13 @@ def build_mirror_plot_fig(
     if show_dropped and drop_mzs:
         _add_stick_trace(
             fig, drop_mzs, drop_ys, drop_h,
-            name="剔除杂峰", color="rgba(148, 163, 184, 0.65)", width=1.3, dash="dot",
+            name="杂峰", color="rgba(148, 163, 184, 0.65)", width=1.3, dash="dot",
             labels=None, top_sign=1,
         )
     if sop_mzs:
         _add_stick_trace(
             fig, sop_mzs, sop_ys, sop_h,
-            name="SOP保留", color="#0284C7", width=2.0,
+            name="SOP", color="#0284C7", width=2.0,
             labels=sop_l, top_sign=1,
         )
     if prec_mzs:
@@ -328,7 +328,7 @@ def build_mirror_plot_fig(
     if db_mzs:
         _add_stick_trace(
             fig, db_mzs, db_ys, db_h,
-            name="公库/MRM命中(★捞回)", color="#15803D", width=2.3,
+            name="命中(★)", color="#15803D", width=2.3,
             labels=db_l, top_sign=1,
         )
 
@@ -364,20 +364,18 @@ def build_mirror_plot_fig(
         if rm_miss:
             _add_stick_trace(
                 fig, rm_miss, ry_miss, rh_miss,
-                name="公库未中", color="rgba(156, 163, 175, 0.72)", width=1.5,
+                name="库未中", color="rgba(156, 163, 175, 0.72)", width=1.5,
                 labels=rl_miss, top_sign=-1,
             )
         if rm_hit:
             _add_stick_trace(
                 fig, rm_hit, ry_hit, rh_hit,
-                name="公库匹配", color="#EA580C", width=2.2,
+                name="库匹配", color="#EA580C", width=2.2,
                 labels=rl_hit, top_sign=-1,
             )
-        title_str = (
-            f"③ 镜像对比 · CE {ce:g} vs {ref_spectrum.source} ({ref_spectrum.accession}) · "
-            f"Cos {cosine:.3f} / Ent {entropy:.3f}"
-        )
-        y_range = [-122, 124]
+        src_short = ref_spectrum.source.split("/")[0]
+        title_str = f"③ 镜像对比 · CE {ce:g} vs {src_short} · Cos {cosine:.3f} / Ent {entropy:.3f}"
+        y_range = [-128, 132]
     else:
         mrm_x, mrm_y, mrm_h, mrm_l = [], [], [], []
         if mrm_q3_quant is not None:
@@ -393,12 +391,12 @@ def build_mirror_plot_fig(
         if mrm_x:
             _add_stick_trace(
                 fig, mrm_x, mrm_y, mrm_h,
-                name="总表MRM特征子离子", color="#EA580C", width=2.3, dash="dash",
+                name="MRM子离子", color="#EA580C", width=2.3, dash="dash",
                 labels=mrm_l, top_sign=-1,
             )
-            y_range = [-112, 124]
+            y_range = [-116, 132]
         else:
-            y_range = [-8, 124]
+            y_range = [-8, 132]
         title_str = f"③ 镜像对比 · CE {ce:g} eV 实测 MS/MS"
 
     fig.add_hline(y=0, line_color="#334155", line_width=1.1)
@@ -452,6 +450,8 @@ def build_mirror_plot_fig(
             xanchor="right",
             x=1.0,
             font=dict(size=9.5),
+            itemwidth=30,
+            tracegroupgap=2,
             bgcolor="rgba(255,255,255,0)",
         ),
         template="plotly_white",
