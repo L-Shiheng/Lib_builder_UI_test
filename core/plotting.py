@@ -53,15 +53,35 @@ def build_multice_chromatogram_fig(
             )
         )
 
+    # Compute x bounds for smart non-colliding 参考RT annotation placement (above plot frame!)
+    all_rts: List[float] = []
+    for tr in ce_traces.values():
+        if len(tr.rt_array) > 0:
+            all_rts.extend([float(tr.rt_array[0]), float(tr.rt_array[-1])])
+    rt_lo_x = max(min(all_rts), rt_start) if (all_rts and rt_start is not None) else (min(all_rts) if all_rts else 0.0)
+    rt_hi_x = min(max(all_rts), rt_end) if (all_rts and rt_end is not None) else (max(all_rts) if all_rts else 15.0)
+
     if ref_rt is not None:
         fig.add_vline(
             x=ref_rt,
             line_dash="dot",
             line_color="#64748B",
             line_width=1.3,
-            annotation_text=f"参考RT {ref_rt:.2f}m",
-            annotation_position="top right",
-            annotation_font=dict(size=10, color="#475569", family=FONT_FAMILY),
+        )
+        # Anchor label cleanly ABOVE the plot border (y=1.02 paper) so it NEVER collides with ★P1 apex!
+        near_right = (rt_hi_x > rt_lo_x) and ((ref_rt - rt_lo_x) / (rt_hi_x - rt_lo_x) > 0.72)
+        fig.add_annotation(
+            x=ref_rt,
+            y=1.03,
+            xref="x",
+            yref="paper",
+            text=f"参考RT {ref_rt:.2f}m",
+            showarrow=False,
+            xanchor="right" if near_right else "left",
+            yanchor="bottom",
+            font=dict(size=10, color="#475569", family=FONT_FAMILY),
+            bgcolor="rgba(248, 250, 252, 0.9)",
+            borderpad=1,
         )
 
     for cand in candidates:
@@ -112,7 +132,7 @@ def build_multice_chromatogram_fig(
             range=[0, y_upper],
         ),
         height=height,
-        margin=dict(l=46, r=10, t=26, b=30),
+        margin=dict(l=46, r=10, t=30, b=30),
         legend=dict(
             orientation="h",
             yanchor="bottom",
@@ -354,8 +374,8 @@ def build_mirror_plot_fig(
                 labels=rl_hit, top_sign=-1,
             )
         title_str = (
-            f"CE {ce:g} vs {ref_spectrum.source} ({ref_spectrum.accession}, CE:{ref_spectrum.collision_energy_str or '?'}) "
-            f"— Cos: {cosine:.3f} | Ent: {entropy:.3f}"
+            f"CE {ce:g} vs {ref_spectrum.source} ({ref_spectrum.accession}) · "
+            f"Cos {cosine:.3f} / Ent {entropy:.3f}"
         )
         y_range = [-122, 124]
     else:
@@ -379,7 +399,7 @@ def build_mirror_plot_fig(
             y_range = [-112, 124]
         else:
             y_range = [-8, 124]
-        title_str = f"CE {ce:g} eV 实测 MS/MS — 暂无公库谱（子式与 MRM 辅助校验）"
+        title_str = f"CE {ce:g} eV 实测 MS/MS 谱图"
 
     fig.add_hline(y=0, line_color="#334155", line_width=1.1)
     if precursor_mz is not None:
@@ -394,7 +414,14 @@ def build_mirror_plot_fig(
 
     fig.update_layout(
         font=dict(family=FONT_FAMILY, size=11, color="#334155"),
-        title=dict(text=title_str, font=dict(size=11.5, color="#1E293B", family=FONT_FAMILY), x=0.0, y=0.98),
+        title=dict(
+            text=title_str,
+            font=dict(size=11.5, color="#1F4E78", family=FONT_FAMILY),
+            x=0.0,
+            xanchor="left",
+            y=0.97,
+            yanchor="top",
+        ),
         xaxis=dict(
             title=dict(text="m/z", font=dict(size=11)),
             tickfont=dict(size=10),
@@ -411,11 +438,11 @@ def build_mirror_plot_fig(
             gridcolor="#F1F5F9",
         ),
         height=height,
-        margin=dict(l=48, r=10, t=34, b=36),
+        margin=dict(l=48, r=10, t=30, b=34),
         legend=dict(
             orientation="h",
             yanchor="bottom",
-            y=1.01,
+            y=1.02,
             xanchor="right",
             x=1.0,
             font=dict(size=9.5),
