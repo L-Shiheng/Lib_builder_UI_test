@@ -1,4 +1,4 @@
-"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.8)."""
+"""Interactive Plotly charts tuned for the single-screen Shimadzu-style four-quadrant workstation (v2.9)."""
 
 from __future__ import annotations
 
@@ -258,7 +258,7 @@ def build_mirror_plot_fig(
         x_lo, x_hi, x_span = 50.0, 300.0, 250.0
 
     # Minimum horizontal distance (in m/z) between two text labels to prevent overlap
-    min_label_dx = max(x_span * 0.052, 4.5)
+    min_label_dx = max(x_span * 0.068, 6.0)
 
     # Pre-select non-overlapping labels across ALL kept top peaks globally so traces never collide with each other!
     top_label_cands: List[Tuple[float, float, str, int]] = []
@@ -374,7 +374,7 @@ def build_mirror_plot_fig(
                 labels=rl_hit, top_sign=-1,
             )
         src_short = ref_spectrum.source.split("/")[0]
-        title_str = f"③ 镜像对比 · CE {ce:g} vs {src_short} · Cos {cosine:.3f} / Ent {entropy:.3f}"
+        title_str = f"CE {ce:g} vs {src_short} · Cos {cosine:.3f} / Ent {entropy:.3f}"
         y_range = [-128, 132]
     else:
         mrm_x, mrm_y, mrm_h, mrm_l = [], [], [], []
@@ -397,7 +397,7 @@ def build_mirror_plot_fig(
             y_range = [-116, 132]
         else:
             y_range = [-8, 132]
-        title_str = f"③ 镜像对比 · CE {ce:g} eV 实测 MS/MS"
+        title_str = f"CE {ce:g} eV 实测 MS/MS 谱图"
 
     fig.add_hline(y=0, line_color="#334155", line_width=1.1)
     if precursor_mz is not None:
