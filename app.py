@@ -66,7 +66,7 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.2",
+    page_title="岛津高分辨 MS/MS 建库工作台 v2.3",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -80,16 +80,21 @@ DEFAULT_MOL_FOLDER = r"D:\OneDrive - SHIMADZU\MOL"
 # Workstation CSS (Pixel-locked control heights & crisp alignment)
 # ==============================================================================
 def inject_workstation_css(workstation_mode: bool = False) -> None:
-    gap_css = "gap: 0.40rem !important;" if workstation_mode else "gap: 0.72rem !important;"
-    pad_lr = "0.85rem" if workstation_mode else "2.0rem"
+    gap_css = "gap: 0.38rem !important;" if workstation_mode else "gap: 0.72rem !important;"
+    pad_lr = "0.75rem" if workstation_mode else "2.0rem"
     max_w = "100%" if workstation_mode else "1180px"
-    pad_top = "3.05rem" if workstation_mode else "3.35rem"
-    ctrl_h = "34px" if workstation_mode else "38px"
-    ctrl_fs = "13px" if workstation_mode else "14px"
+    pad_top = "2.95rem" if workstation_mode else "3.30rem"
+    ctrl_h = "32px" if workstation_mode else "38px"
+    ctrl_fs = "12.5px" if workstation_mode else "13.5px"
 
     st.markdown(
         f"""
         <style>
+        /* Unified clean scientific font stack */
+        html, body, .stApp, [class*="css"] {{
+            font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif !important;
+        }}
+
         /* Hide unused sidebar & footer, keep Streamlit Cloud header intact without overlap */
         [data-testid="stSidebar"], [data-testid="collapsedControl"] {{
             display: none !important;
@@ -108,57 +113,55 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
         }}
         .block-container {{
             padding-top: {pad_top} !important;
-            padding-bottom: 0.50rem !important;
+            padding-bottom: 0.35rem !important;
             padding-left: {pad_lr} !important;
             padding-right: {pad_lr} !important;
             max-width: {max_w} !important;
             margin: 0 auto !important;
         }}
 
-        /* Vertical & horizontal spacing tuned per mode */
+        /* Tight, even grid spacing */
         div[data-testid="stVerticalBlock"] {{
             {gap_css}
         }}
         div[data-testid="stHorizontalBlock"] {{
-            gap: 0.50rem !important;
+            gap: 0.48rem !important;
         }}
 
         /* Scientific card containers */
         div[data-testid="stVerticalBlockBorderWrapper"] {{
-            padding: {"0.46rem 0.56rem" if workstation_mode else "1.05rem 1.25rem"} !important;
+            padding: {"0.44rem 0.56rem" if workstation_mode else "1.05rem 1.25rem"} !important;
             border-radius: 8px !important;
             background-color: #FFFFFF !important;
-            border: 1px solid #D8E1EC !important;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+            border: 1px solid #D4DEE9 !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
         }}
 
-        /* Enforce scientific navy primary button regardless of config.toml */
-        button[kind="primary"], button[data-testid="stBaseButton-primary"] {{
-            background-color: #1F4E78 !important;
-            border-color: #1F4E78 !important;
-            color: #FFFFFF !important;
-        }}
-        button[kind="primary"]:hover, button[data-testid="stBaseButton-primary"]:hover {{
-            background-color: #163A59 !important;
-            border-color: #163A59 !important;
-        }}
-
-        /* PIXEL-LOCKED unified height & alignment across button, download_button, link_button, and popover */
+        /* ------------------------------------------------------------------
+           FIX: Prevent Streamlit tooltip & popover wrappers from collapsing width!
+           (Buttons with help=... get wrapped in stTooltipHoverTarget which shrinks to fit-content)
+           ------------------------------------------------------------------ */
         div[data-testid="stButton"],
         div[data-testid="stDownloadButton"],
         div[data-testid="stLinkButton"],
-        div[data-testid="stPopover"] {{
+        div[data-testid="stPopover"],
+        div[data-testid="stButton"] > div[data-testid="stTooltipHoverTarget"],
+        div[data-testid="stDownloadButton"] > div[data-testid="stTooltipHoverTarget"],
+        div[data-testid="stLinkButton"] > div[data-testid="stTooltipHoverTarget"],
+        div[data-testid="stPopover"] > div,
+        div[data-testid="stPopover"] div[data-testid="stTooltipHoverTarget"] {{
+            width: 100% !important;
             margin: 0 !important;
             padding: 0 !important;
             display: flex !important;
             align-items: center !important;
-            width: 100% !important;
         }}
-        div[data-testid="stButton"] > button,
-        div[data-testid="stDownloadButton"] > button,
-        div[data-testid="stLinkButton"] > a,
-        div[data-testid="stPopover"] > div > button,
-        div[data-testid="stPopover"] > button {{
+
+        /* PIXEL-LOCKED unified height, border, typography across ALL buttons, popovers, links */
+        div[data-testid="stButton"] button,
+        div[data-testid="stDownloadButton"] button,
+        div[data-testid="stLinkButton"] a,
+        div[data-testid="stPopover"] button {{
             height: {ctrl_h} !important;
             min-height: {ctrl_h} !important;
             max-height: {ctrl_h} !important;
@@ -167,17 +170,56 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
+            gap: 4px !important;
             padding: 0 10px !important;
             margin: 0 !important;
             font-size: {ctrl_fs} !important;
             font-weight: 500 !important;
             line-height: 1 !important;
             border-radius: 6px !important;
+            border: 1px solid #CBD5E1 !important;
+            background-color: #FFFFFF !important;
+            color: #1E293B !important;
             white-space: nowrap !important;
             overflow: hidden !important;
             text-overflow: ellipsis !important;
             text-decoration: none !important;
+            transition: background-color 0.12s ease, border-color 0.12s ease !important;
         }}
+        div[data-testid="stButton"] button:hover:not(:disabled),
+        div[data-testid="stDownloadButton"] button:hover:not(:disabled),
+        div[data-testid="stLinkButton"] a:hover,
+        div[data-testid="stPopover"] button:hover:not(:disabled) {{
+            background-color: #F1F5F9 !important;
+            border-color: #94A3B8 !important;
+            color: #0F172A !important;
+        }}
+        div[data-testid="stButton"] button:disabled,
+        div[data-testid="stDownloadButton"] button:disabled {{
+            background-color: #F8FAFC !important;
+            border-color: #E2E8F0 !important;
+            color: #94A3B8 !important;
+        }}
+
+        /* Enforce cohesive Shimadzu Navy primary button */
+        div[data-testid="stButton"] button[kind="primary"],
+        div[data-testid="stButton"] button[data-testid="stBaseButton-primary"],
+        div[data-testid="stDownloadButton"] button[kind="primary"],
+        div[data-testid="stDownloadButton"] button[data-testid="stBaseButton-primary"] {{
+            background-color: #1F4E78 !important;
+            border-color: #1F4E78 !important;
+            color: #FFFFFF !important;
+            font-weight: 600 !important;
+        }}
+        div[data-testid="stButton"] button[kind="primary"]:hover:not(:disabled),
+        div[data-testid="stButton"] button[data-testid="stBaseButton-primary"]:hover:not(:disabled),
+        div[data-testid="stDownloadButton"] button[kind="primary"]:hover:not(:disabled),
+        div[data-testid="stDownloadButton"] button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {{
+            background-color: #163A59 !important;
+            border-color: #163A59 !important;
+            color: #FFFFFF !important;
+        }}
+
         div[data-testid="stButton"] p,
         div[data-testid="stDownloadButton"] p,
         div[data-testid="stLinkButton"] p,
@@ -185,9 +227,21 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             font-size: {ctrl_fs} !important;
             line-height: 1 !important;
             margin: 0 !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 4px !important;
         }}
 
-        /* Match Segmented Control & Selectbox height to exact same ctrl_h */
+        /* Crisp uniform Material Symbols vector icons */
+        span[data-testid="stIconMaterial"] {{
+            font-size: 15px !important;
+            line-height: 1 !important;
+            vertical-align: middle !important;
+        }}
+
+        /* ------------------------------------------------------------------
+           UNIFY Segmented Control (Pills) to Shimadzu Navy (override default red!)
+           ------------------------------------------------------------------ */
         div[data-testid="stButtonGroup"] {{
             margin: 0 !important;
             display: flex !important;
@@ -197,25 +251,47 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             height: {ctrl_h} !important;
             min-height: {ctrl_h} !important;
             max-height: {ctrl_h} !important;
-            padding: 0 9px !important;
-            font-size: 12.5px !important;
+            padding: 0 10px !important;
+            font-size: 12px !important;
+            font-weight: 500 !important;
             line-height: 1 !important;
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
             white-space: nowrap !important;
+            color: #334155 !important;
+            border-color: #CBD5E1 !important;
+            background-color: #FFFFFF !important;
+        }}
+        div[data-testid="stButtonGroup"] button:hover {{
+            background-color: #F1F5F9 !important;
+            color: #1F4E78 !important;
+        }}
+        div[data-testid="stButtonGroup"] button[aria-pressed="true"],
+        div[data-testid="stButtonGroup"] button[kind="segmented_controlActive"],
+        div[data-testid="stButtonGroup"] button[data-testid="stBaseButton-segmented_controlActive"] {{
+            background-color: #E8F1FA !important;
+            border-color: #1F4E78 !important;
+            color: #1F4E78 !important;
+            font-weight: 600 !important;
+            z-index: 1 !important;
         }}
         div[data-testid="stButtonGroup"] button p {{
-            font-size: 12.5px !important;
+            font-size: 12px !important;
             line-height: 1 !important;
             margin: 0 !important;
         }}
+
+        /* ------------------------------------------------------------------
+           UNIFY Selectbox & Checkbox accent to Shimadzu Navy (override default red!)
+           ------------------------------------------------------------------ */
         div[data-baseweb="select"] > div {{
             min-height: {ctrl_h} !important;
             height: {ctrl_h} !important;
             box-sizing: border-box !important;
-            font-size: 12.5px !important;
+            font-size: 12px !important;
             border-radius: 6px !important;
+            border-color: #CBD5E1 !important;
         }}
         div[data-testid="stCheckbox"] {{
             margin: 0 !important;
@@ -228,21 +304,33 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             margin: 0 !important;
             display: inline-flex !important;
             align-items: center !important;
+            gap: 4px !important;
         }}
         div[data-testid="stCheckbox"] label p {{
-            font-size: 12.5px !important;
+            font-size: 12px !important;
+            color: #334155 !important;
             line-height: 1.1 !important;
             margin: 0 !important;
         }}
+        /* Override Streamlit BaseWeb checked checkbox fill from red to Shimadzu Navy */
+        div[data-testid="stCheckbox"] label span[data-baseweb="checkbox"] > span,
+        div[data-testid="stCheckbox"] [role="checkbox"][aria-checked="true"] {{
+            border-color: #1F4E78 !important;
+        }}
+        div[data-testid="stCheckbox"] input:checked + div,
+        div[data-testid="stCheckbox"] label > span:first-child:has(svg) {{
+            background-color: #1F4E78 !important;
+            border-color: #1F4E78 !important;
+        }}
 
-        /* Brand, Pills, Meta Bar, Welcome Hero */
+        /* Brand, Pills, Meta Bar, Panel Titles, Readouts */
         .ws-brand {{
             display: inline-flex;
             align-items: center;
             height: {ctrl_h};
             gap: 7px;
             font-weight: 700;
-            font-size: 0.94rem;
+            font-size: 0.92rem;
             color: #1F4E78;
             letter-spacing: -0.01em;
             white-space: nowrap;
@@ -250,9 +338,9 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
         .ws-pill {{
             display: inline-flex;
             align-items: center;
-            padding: 2px 8px;
+            padding: 2px 7px;
             border-radius: 10px;
-            font-size: 0.72rem;
+            font-size: 11.5px;
             font-weight: 600;
             line-height: 1.2;
         }}
@@ -272,9 +360,9 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
             border-radius: 6px;
-            font-size: 0.76rem;
+            font-size: 12px;
             color: #334155;
-            line-height: 1.35;
+            line-height: 1.3;
         }}
         .ws-panel-title {{
             display: inline-flex;
@@ -282,7 +370,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             gap: 6px;
             height: {ctrl_h};
             font-weight: 700;
-            font-size: 0.83rem;
+            font-size: 12.5px;
             color: #1F4E78;
             white-space: nowrap;
         }}
@@ -292,12 +380,12 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             justify-content: center;
             height: {ctrl_h};
             box-sizing: border-box;
-            font-size: 12.5px;
+            font-size: 12px;
             color: #334155;
             background: #F8FAFC;
             border: 1px solid #E2E8F0;
             border-radius: 6px;
-            padding: 0 8px;
+            padding: 0 10px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -323,12 +411,12 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             box-shadow: 0 2px 6px rgba(31, 78, 120, 0.14);
         }}
         .ws-hero-title {{
-            font-size: 1.22rem;
+            font-size: 1.20rem;
             font-weight: 700;
             margin-bottom: 5px;
         }}
         .ws-hero-sub {{
-            font-size: 0.86rem;
+            font-size: 0.85rem;
             color: #E2E8F0;
             line-height: 1.45;
         }}
@@ -1230,24 +1318,24 @@ def render_import_panel(in_dialog: bool = False) -> None:
     b1, b2, b3 = st.columns([1.35, 1.35, 1.10], vertical_alignment="center")
     with b1:
         do_parse = st.button(
-            "🚀 解析数据并进入四宫格工作台",
+            ":material/rocket_launch: 解析数据并进入四宫格工作台",
             type="primary",
             use_container_width=True,
             key="dlg_btn_parse" if in_dialog else "wel_btn_parse",
         )
     with b2:
         do_enrich_only = st.button(
-            "🌐 重新联网补全当前批次公库",
+            ":material/public: 重新联网补全当前批次公库",
             disabled=not st.session_state["data_ready"],
             use_container_width=True,
             key="dlg_btn_enrich" if in_dialog else "wel_btn_enrich",
         )
     with b3:
         if not in_dialog:
-            if st.button("📚 总表与 MOL 初始化", use_container_width=True, key="wel_btn_master"):
+            if st.button(":material/library_books: 总表与 MOL 初始化", use_container_width=True, key="wel_btn_master"):
                 open_export_dialog()
         else:
-            if st.button("⚡ 一键确认高置信单峰", disabled=not st.session_state["data_ready"], use_container_width=True, key="dlg_btn_autoconf"):
+            if st.button(":material/bolt: 一键确认高置信单峰", disabled=not st.session_state["data_ready"], use_container_width=True, key="dlg_btn_autoconf"):
                 n_ac = run_auto_confirm_high_confidence()
                 st.session_state["last_status_toast"] = f"已自动确认 {n_ac} 条高置信度化合物"
                 st.rerun()
@@ -1948,54 +2036,53 @@ def render_top_toolbar() -> None:
 
     with st.container(border=True):
         if not ready:
-            # Equal-width right-hand controls, all locked to 38px height
             c0, c1, c2, c3 = st.columns([5.0, 1.45, 1.45, 1.45], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>🧪 岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.2</span> "
+                    "<div class='ws-brand'>岛津 HRAM MS/MS 建库工作台 <span class='ws-pill ws-pill-blue'>v2.3</span> "
                     "<span class='ws-pill ws-pill-slate'>等待导入数据</span></div>",
                     unsafe_allow_html=True,
                 )
             with c1:
-                with st.popover("⚙️ 参数设置", use_container_width=True):
+                with st.popover(":material/tune: 参数设置", use_container_width=True):
                     _render_settings_popover_body()
             with c2:
-                if st.button("📚 总表与 MOL", use_container_width=True, key="tb_wel_export"):
+                if st.button(":material/library_books: 总表与 MOL", use_container_width=True, key="tb_wel_export"):
                     open_export_dialog()
             with c3:
-                st.link_button("🔗 mzCloud", "https://www.mzcloud.org/", use_container_width=True)
+                st.link_button(":material/open_in_new: mzCloud", "https://www.mzcloud.org/", use_container_width=True)
             return
 
-        # Active Workstation Toolbar: uniform proportions, pure on_click callbacks (ZERO st.rerun()!)
-        cols = st.columns([1.85, 0.92, 0.92, 0.92, 0.92, 0.30, 0.50, 0.50, 1.35, 0.80, 0.80], vertical_alignment="center")
+        # Balanced 3-zone toolbar (all controls locked to exact 32px height & 100% column width)
+        cols = st.columns([1.60, 0.98, 0.98, 0.98, 1.04, 0.22, 0.40, 0.40, 1.38, 0.78, 0.78], vertical_alignment="center")
 
         with cols[0]:
             new_badge = f" <span class='ws-pill ws-pill-amber'>+{n_new}新</span>" if n_new > 0 else ""
             st.markdown(
-                f"<div class='ws-brand'>🧪 HRAM v2.2 <span class='ws-pill ws-pill-green'>✅ {n_conf}/{n_total}</span>{new_badge}</div>",
+                f"<div class='ws-brand'>HRAM v2.3 <span class='ws-pill ws-pill-green'>{n_conf}/{n_total} 已审</span>{new_badge}</div>",
                 unsafe_allow_html=True,
             )
 
         with cols[1]:
-            if st.button("📂 导入/联网", use_container_width=True, key="tb_import"):
+            if st.button(":material/folder_open: 导入/联网", use_container_width=True, key="tb_import"):
                 open_import_dialog()
 
         with cols[2]:
-            with st.popover("⚙️ 除杂参数", use_container_width=True):
+            with st.popover(":material/tune: 除杂参数", use_container_width=True):
                 _render_settings_popover_body()
 
         with cols[3]:
-            if st.button("📊 质控总览", use_container_width=True, key="tb_overview"):
+            if st.button(":material/analytics: 质控总览", use_container_width=True, key="tb_overview"):
                 open_overview_dialog()
 
         with cols[4]:
-            if st.button("📦 导出与总表", use_container_width=True, key="tb_export"):
+            if st.button(":material/download: 导出与总表", use_container_width=True, key="tb_export"):
                 open_export_dialog()
 
         filtered = get_filtered_indices()
         with cols[6]:
             st.button(
-                "◀",
+                ":material/chevron_left:",
                 disabled=(len(filtered) <= 1),
                 use_container_width=True,
                 help="上一个化合物",
@@ -2005,7 +2092,7 @@ def render_top_toolbar() -> None:
             )
         with cols[7]:
             st.button(
-                "▶",
+                ":material/chevron_right:",
                 disabled=(len(filtered) <= 1),
                 use_container_width=True,
                 help="下一个化合物",
@@ -2015,7 +2102,7 @@ def render_top_toolbar() -> None:
             )
         with cols[8]:
             st.button(
-                "✅ 确认并下一个",
+                ":material/check_circle: 确认并下一个",
                 type="primary",
                 use_container_width=True,
                 key="tb_confirm_next",
@@ -2023,14 +2110,14 @@ def render_top_toolbar() -> None:
             )
         with cols[9]:
             st.button(
-                "🚫 跳过",
+                ":material/block: 跳过",
                 use_container_width=True,
                 key="tb_skip",
                 on_click=_cb_skip_and_next,
             )
         with cols[10]:
             st.button(
-                "↩️ 重置",
+                ":material/restart_alt: 重置",
                 use_container_width=True,
                 help="重置本化合物手动微调与状态",
                 key="tb_reset",
@@ -2049,7 +2136,6 @@ def render_four_quadrant_workstation() -> None:
         st.toast(st.session_state["last_status_toast"], icon="✅")
         st.session_state["last_status_toast"] = ""
 
-    # Resolve active compound & CE up front
     filtered_indices = get_filtered_indices()
     if filtered_indices and st.session_state["active_target_idx"] not in filtered_indices:
         st.session_state["active_target_idx"] = filtered_indices[0]
@@ -2081,13 +2167,14 @@ def render_four_quadrant_workstation() -> None:
     else:
         cleaned_rows, qc_msg = [], "无通道数据"
 
-    col_left, col_right = st.columns([0.355, 0.645])
+    # 37% Left (~555px) | 63% Right (~945px) on 1920x1200 @ 125%
+    col_left, col_right = st.columns([0.37, 0.63])
 
     # ==================================================================
     # LEFT COLUMN: Q1 (Compound Queue) & Q3 (6-Column Fragment Editor)
     # ==================================================================
     with col_left:
-        # ---- QUADRANT ①: Compound Queue ----
+        # ---- QUADRANT ①: Compound Queue (5 clean columns, zero clipping) ----
         with st.container(border=True):
             n_all = len(targets)
             n_pend = sum(1 for i in range(n_all) if st.session_state["curations"][i]["status"] == "pending")
@@ -2096,7 +2183,6 @@ def render_four_quadrant_workstation() -> None:
 
             qf1, qf2 = st.columns([0.76, 0.24], vertical_alignment="center")
             with qf1:
-                # Static labels (never mutate across reruns -> zero ButtonGroup drift!)
                 _segmented_cb(
                     "筛选",
                     options=["all", "pending", "multi", "confirmed"],
@@ -2107,7 +2193,7 @@ def render_four_quadrant_workstation() -> None:
                 )
             with qf2:
                 st.button(
-                    "⚡ 快审",
+                    ":material/bolt: 快审",
                     use_container_width=True,
                     help=f"一键确认高置信单峰（待核:{n_pend} | 多峰:{n_multi} | 已审:{n_conf}）",
                     key="q1_autoconf",
@@ -2125,32 +2211,34 @@ def render_four_quadrant_workstation() -> None:
                     scored_i = st.session_state["scored_peaks_by_target"].get(i, [])
                     sel_sp = next((s for s in scored_i if s["peak_id"] == ci.get("selected_peak_id")), scored_i[0] if scored_i else None)
                     n_ref_i = len(st.session_state["ref_spectra_by_target"].get(i, []))
-                    is_cur = "▶" if i == t_idx else ""
+                    cur_mark = "▶" if i == t_idx else ""
                     st_ic = {"pending": "⏳", "confirmed": "✅", "skipped": "🚫"}[ci["status"]]
                     name_disp = ("⚠️" if ti.is_isomer_group else "") + ti.raw_method_name
                     q_rows.append(
                         {
-                            " ": f"{is_cur}{st_ic}",
-                            "Ev": ti.event_no,
+                            "状态": f"{cur_mark}{st_ic} {ti.event_no:02d}",
                             "化合物": name_disp,
-                            "RT": round(sel_sp["apex_rt"], 2) if sel_sp else None,
+                            "RT": round(sel_sp["apex_rt"], 2) if sel_sp else np.nan,
                             "峰": len(cands_i),
-                            "Cos": round(sel_sp["best_cosine"], 2) if (sel_sp and n_ref_i > 0) else None,
+                            "Cos": round(sel_sp["best_cosine"], 2) if (sel_sp and n_ref_i > 0) else np.nan,
                         }
                     )
+
+                df_q = pd.DataFrame(q_rows)
+                df_q["RT"] = pd.to_numeric(df_q["RT"], errors="coerce")
+                df_q["Cos"] = pd.to_numeric(df_q["Cos"], errors="coerce")
 
                 df_key = f"q1_queue_df_v{st.session_state['queue_table_ver']}_{st.session_state['queue_filter']}"
                 _snap_filtered = list(filtered_indices)
                 st.dataframe(
-                    pd.DataFrame(q_rows),
+                    df_q,
                     use_container_width=True,
                     hide_index=True,
-                    height=236,
+                    height=224,
                     on_select=lambda _k=df_key, _f=_snap_filtered: _cb_queue_select(_k, _f),
                     selection_mode="single-row",
                     column_config={
-                        " ": st.column_config.TextColumn(" ", width="small"),
-                        "Ev": st.column_config.NumberColumn("Ev", width="small", format="%02d"),
+                        "状态": st.column_config.TextColumn("状态", width="small"),
                         "化合物": st.column_config.TextColumn("化合物", width="medium"),
                         "RT": st.column_config.NumberColumn("RT", width="small", format="%.2f"),
                         "峰": st.column_config.NumberColumn("峰", width="small", format="%d"),
@@ -2165,7 +2253,7 @@ def render_four_quadrant_workstation() -> None:
             qh1, qh2, qh3 = st.columns([0.46, 0.27, 0.27], vertical_alignment="center")
             with qh1:
                 st.markdown(
-                    f"<div class='ws-panel-title'>碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)}峰</span></div>",
+                    f"<div class='ws-panel-title'>碎片微调 <span class='ws-pill ws-pill-blue'>{kept_cnt}/{len(cleaned_rows)} 峰</span></div>",
                     unsafe_allow_html=True,
                 )
             with qh2:
@@ -2185,8 +2273,8 @@ def render_four_quadrant_workstation() -> None:
             prec_disp = t.theoretical_precursor_mz or t.method_precursor_mz
             qc_cls = "ws-pill-amber" if ("弱信号" in qc_msg or "饱和" in qc_msg) else "ws-pill-green"
             qc_short = f"BPI {active_scan.bpi:,.0f}" if active_scan is not None else "无信号"
-            iso_chip = "<span class='ws-pill ws-pill-amber'>⚠️异构体</span>" if t.is_isomer_group else ""
-            mass_chip = "<span class='ws-pill ws-pill-red'>❌质量偏</span>" if not t.mass_check_ok else ""
+            iso_chip = "<span class='ws-pill ws-pill-amber'>异构体</span>" if t.is_isomer_group else ""
+            mass_chip = "<span class='ws-pill ws-pill-red'>质量偏</span>" if not t.mass_check_ok else ""
             cas_chip = f"<span class='ws-pill ws-pill-slate'>CAS:{t.cas}</span>" if t.cas else "<span class='ws-pill ws-pill-amber'>无CAS</span>"
             st.markdown(
                 f"<div class='ws-meta-bar'>"
@@ -2213,7 +2301,7 @@ def render_four_quadrant_workstation() -> None:
                 else:
                     df_peaks = cleaned_rows_to_compact_dataframe(cleaned_rows)
                     col_cfg = {
-                        "入库": st.column_config.CheckboxColumn("✓", width="small"),
+                        "入库": st.column_config.CheckboxColumn("入库", width="small"),
                         "m/z": st.column_config.NumberColumn("m/z", width="small", format="%.4f"),
                         "强度%": st.column_config.NumberColumn("强度%", width="small", format="%.1f"),
                         "库/M": st.column_config.TextColumn("库", width="small"),
@@ -2227,7 +2315,7 @@ def render_four_quadrant_workstation() -> None:
                     df_peaks,
                     use_container_width=True,
                     hide_index=True,
-                    height=274,
+                    height=254,
                     disabled=[c for c in df_peaks.columns if c != "入库"],
                     column_config=col_cfg,
                     key=ed_key,
@@ -2260,7 +2348,8 @@ def render_four_quadrant_workstation() -> None:
                         mrm_s = " MRM" if sp["mrm_hits"] else ""
                         return f"{star}P{pid} {sp['apex_rt']:.2f}m{db_s}{mrm_s}"
 
-                    pk_bar_l, pk_bar_r = st.columns([0.11, 0.89], vertical_alignment="center")
+                    # Compact label column [0.075, 0.925] -> eliminates dead gap before pills!
+                    pk_bar_l, pk_bar_r = st.columns([0.075, 0.925], vertical_alignment="center")
                     with pk_bar_l:
                         st.markdown("<div class='ws-panel-title'>候选峰</div>", unsafe_allow_html=True)
                     with pk_bar_r:
@@ -2276,7 +2365,12 @@ def render_four_quadrant_workstation() -> None:
                             args=(t_idx, pk_seg_key),
                         )
 
-                r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns([0.44, 0.08, 0.30, 0.08, 0.10], vertical_alignment="center")
+                # Row 2 aligned directly under Row 1 (CE label + CE pills + crisp right-packed Scan stepper)
+                r2_c0, r2_c1, r2_c2, r2_c3, r2_c4, r2_c5 = st.columns(
+                    [0.075, 0.365, 0.055, 0.350, 0.055, 0.100], vertical_alignment="center"
+                )
+                with r2_c0:
+                    st.markdown("<div class='ws-panel-title'>能量</div>", unsafe_allow_html=True)
                 with r2_c1:
                     ce_seg_key = f"q2_ce_seg_{t_idx}"
                     st.session_state[ce_seg_key] = active_ce
@@ -2297,7 +2391,7 @@ def render_four_quadrant_workstation() -> None:
 
                 with r2_c2:
                     st.button(
-                        "◀",
+                        ":material/chevron_left:",
                         key=f"q2_prev_sc_{t_idx}_{active_ce}",
                         disabled=(prev_sc_num is None),
                         use_container_width=True,
@@ -2315,7 +2409,7 @@ def render_four_quadrant_workstation() -> None:
                         st.markdown("<div class='ws-scan-readout'>无有效 Scan</div>", unsafe_allow_html=True)
                 with r2_c4:
                     st.button(
-                        "▶",
+                        ":material/chevron_right:",
                         key=f"q2_next_sc_{t_idx}_{active_ce}",
                         disabled=(next_sc_num is None),
                         use_container_width=True,
@@ -2325,7 +2419,7 @@ def render_four_quadrant_workstation() -> None:
                     )
                 with r2_c5:
                     st.button(
-                        "峰顶",
+                        ":material/vertical_align_top: 峰顶",
                         key=f"q2_reset_sc_{t_idx}_{active_ce}",
                         disabled=(active_ce not in cur["scan_overrides"]),
                         use_container_width=True,
@@ -2342,13 +2436,13 @@ def render_four_quadrant_workstation() -> None:
                     ref_rt=t.ref_rt,
                     rt_start=t.rt_start,
                     rt_end=t.rt_end,
-                    height=205,
+                    height=195,
                 )
                 st.plotly_chart(chrom_fig, use_container_width=True, config={"displayModeBar": False})
 
         # ---- QUADRANT ④: Measured vs Public DB Mirror Plot ----
         with st.container(border=True):
-            mc1, mc2, mc3, mc4 = st.columns([0.58, 0.14, 0.14, 0.14], vertical_alignment="center")
+            mc1, mc2, mc3, mc4 = st.columns([0.56, 0.14, 0.15, 0.15], vertical_alignment="center")
             ranked_refs = rank_reference_spectra_for_ce(active_scan, ref_spectra, active_ce) if (active_scan and active_ce is not None) else []
             selected_sim = None
 
@@ -2383,7 +2477,7 @@ def render_four_quadrant_workstation() -> None:
 
             with mc3:
                 st.button(
-                    "🌐 刷新",
+                    ":material/refresh: 刷新公库",
                     key=f"q4_refresh_{t_idx}",
                     use_container_width=True,
                     help="强制重新联网查询本化合物 PubChem 与 MassBank/MoNA",
@@ -2392,7 +2486,7 @@ def render_four_quadrant_workstation() -> None:
                 )
 
             with mc4:
-                st.link_button("🔗 mzCloud", build_mzcloud_url(t.en_name, t.inchikey), use_container_width=True)
+                st.link_button(":material/open_in_new: mzCloud", build_mzcloud_url(t.en_name, t.inchikey), use_container_width=True)
 
             mirror_fig = build_mirror_plot_fig(
                 cleaned_rows=cleaned_rows,
@@ -2404,7 +2498,7 @@ def render_four_quadrant_workstation() -> None:
                 mrm_q3_qual=t.mrm_q3_qual,
                 precursor_mz=t.theoretical_precursor_mz or t.method_precursor_mz,
                 ce=active_ce or 0.0,
-                height=312,
+                height=286,
             )
             st.plotly_chart(mirror_fig, use_container_width=True, config={"displayModeBar": "hover"})
 
