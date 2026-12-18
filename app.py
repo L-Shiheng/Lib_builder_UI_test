@@ -1,5 +1,5 @@
 """
-Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.8
+Shimadzu LC/Q-TOF HRAM MS/MS Library Builder v2.9
 Desktop-grade Single-Screen Four-Quadrant Workstation (Scheme B, tuned for 1920x1200 @ 125%).
 - Pure callback-driven state transitions (ZERO st.rerun() in the workstation -> mathematically impossible to enter rerun loops)
 - Pixel-locked 34px/36px unified button, popover, link_button, selectbox, and segmented_control alignment
@@ -66,7 +66,7 @@ from core.spectrum_cleaner import (
 )
 
 st.set_page_config(
-    page_title="岛津高分辨 MS/MS 建库工作台 v2.8",
+    page_title="岛津高分辨 MS/MS 建库工作台 v2.9",
     page_icon="🧪",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -494,7 +494,7 @@ def inject_workstation_css(workstation_mode: bool = False) -> None:
             color: #64748B;
             line-height: 1.4;
         }}
-        /* v2.8 Stepper indicator & collapsible 28px guidance banner */
+        /* v2.9 Stepper indicator & collapsible 28px guidance banner */
         .ws-step-chip {{
             display: inline-flex;
             align-items: center;
@@ -2211,7 +2211,7 @@ def render_top_toolbar() -> None:
             c0, c1, c2, c3, c4, c5 = st.columns([2.25, 1.15, 1.15, 1.15, 1.05, 1.15], vertical_alignment="center")
             with c0:
                 st.markdown(
-                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v2.8</span></div>",
+                    "<div class='ws-brand'>岛津 HRAM 建库 <span class='ws-pill ws-pill-blue'>v2.9</span></div>",
                     unsafe_allow_html=True,
                 )
             with c1:
@@ -2707,7 +2707,9 @@ def render_four_quadrant_workstation() -> None:
     # ---- QUADRANT ③: Measured vs Public DB Mirror Plot (Bottom-Right) ----
     with bot_right:
         with st.container(border=True, height=row2_h):
-            mc1, mc2, mc3, mc4 = st.columns([0.56, 0.14, 0.15, 0.15], vertical_alignment="center")
+            mc0, mc1, mc2, mc3, mc4 = st.columns([0.10, 0.48, 0.14, 0.14, 0.14], vertical_alignment="center")
+            with mc0:
+                st.markdown("<div class='ws-panel-title'>③ 镜像</div>", unsafe_allow_html=True)
             ranked_refs = rank_reference_spectra_for_ce(active_scan, ref_spectra, active_ce) if (active_scan and active_ce is not None) else []
             selected_sim = None
 
